@@ -43,6 +43,7 @@ from app.schemas.doctor_portal import (
 from app.schemas.previsit_summary import PrevisitSummaryRead
 from app.services.previsit_summary_service import build_previsit_summary
 from app.services.medication_safety import record_match_warnings
+from app.services.notification_service import notify_users, patient_user
 
 
 router = APIRouter(prefix="/auth/clinics/{clinic_id}/doctor", tags=["Doctor Portal"])
@@ -115,12 +116,12 @@ async def doctor_dashboard(
     patients = repository.list_patients(clinic_id, staff.id, limit=200)
     appointments = repository.list_appointments(clinic_id, staff.id, starts_at, ends_at)
     visits = repository.list_visits(clinic_id, staff.id)
-    messages = PatientPortalRepository(context.db).list_clinic_messages(
+    messages = PatientPortalRepository(context.db).list_clinic_messages_with_patient(
         clinic_id, pending_only=True, assigned_staff_id=staff.id
     )
     for appointment, patient in appointments:
         _audit(context, clinic_id, patient.id, "appointment.read_by_doctor", "appointment", appointment.id)
-    for message in messages:
+    for message, patient in messages:
         _audit(context, clinic_id, message.patient_id, "patient.message.read_by_doctor", "message", message.id)
     context.db.commit()
     return {
@@ -141,9 +142,11 @@ async def doctor_dashboard(
             for visit, patient in visits
         ],
         "messages_needing_review": [
-            {"id": message.id, "patient_id": message.patient_id, "body": message.body,
-             "triage_level": message.triage_level, "created_at": message.created_at}
-            for message in messages
+            {"id": message.id, "patient_id": message.patient_id,
+             "patient_name": f"{patient.first_name} {patient.last_name}" if patient else "Patient",
+             "body": message.body, "triage_level": message.triage_level,
+             "created_at": message.created_at}
+            for message, patient in messages
         ],
     }
 
@@ -198,11 +201,18 @@ async def get_patient_chart(
 async def list_doctor_appointments(
     clinic_id: UUID,
     day: date | None = Query(default=None),
+    view: str = Query(default="upcoming", pattern="^(all|upcoming|completed|previous)$"),
     context: AuthContext = Depends(require_clinic_role("doctor")),
 ):
     staff = _doctor_staff(clinic_id, context)
-    starts_at, ends_at = _day_bounds(clinic_id, context, day)
-    rows = DoctorPortalRepository(context.db).list_appointments(clinic_id, staff.id, starts_at, ends_at)
+    repository = DoctorPortalRepository(context.db)
+    if day is not None:
+        starts_at, ends_at = _day_bounds(clinic_id, context, day)
+        rows = repository.list_appointments(clinic_id, staff.id, starts_at, ends_at)
+    else:
+        rows = repository.list_appointments_by_view(
+            clinic_id, staff.id, view, datetime.now(timezone.utc)
+        )
     for appointment, patient in rows:
         _audit(context, clinic_id, patient.id, "appointment.read_by_doctor", "appointment", appointment.id)
     context.db.commit()
@@ -266,6 +276,14 @@ async def start_visit(clinic_id: UUID, visit_id: UUID, context: AuthContext = De
         payload={"visit_id": str(visit.id), "patient_id": str(visit.patient_id), "doctor_staff_id": str(staff.id)},
     ))
     _audit(context, clinic_id, visit.patient_id, "visit.started_by_doctor", "visit", visit.id)
+    patient_user_id = patient_user(context.db, clinic_id, visit.patient_id)
+    if patient_user_id:
+        notify_users(
+            context.db, clinic_id=clinic_id, recipient_user_ids=[patient_user_id],
+            actor_user_id=context.user.id, event_type="visit.started",
+            title="Your visit has started", body="Your doctor has started your consultation.",
+            resource_type="visit", resource_id=visit.id, target_page="Health records",
+        )
     context.db.commit()
     context.db.refresh(visit)
     return {"id": visit.id, "status": visit.status, "started_at": visit.started_at}
@@ -624,6 +642,15 @@ async def sign_doctor_order(
         ))
     context.db.add(OutboxEvent(clinic_id=clinic_id, event_type=f"{order.order_type}.order.signed", aggregate_type="order",
                                aggregate_id=str(order.id), payload={"order_id": str(order.id), "visit_id": str(visit.id), "patient_id": str(visit.patient_id)}))
+    patient_user_id = patient_user(context.db, clinic_id, visit.patient_id)
+    if patient_user_id:
+        order_label = "Prescription" if order.order_type == "prescription" else "Lab order"
+        notify_users(
+            context.db, clinic_id=clinic_id, recipient_user_ids=[patient_user_id],
+            actor_user_id=context.user.id, event_type=f"{order.order_type}.order.signed",
+            title=f"{order_label} ready", body=f"Your doctor signed a new {order_label.lower()}.",
+            resource_type="order", resource_id=order.id, target_page="Health records",
+        )
     _audit(context, clinic_id, visit.patient_id, f"{order.order_type}.order.signed", "order", order.id,
            {"safety_override_recorded": bool(order.details.get("safety_override"))} if order.order_type == "prescription" else None)
     context.db.commit()
@@ -800,5 +827,13 @@ async def complete_doctor_visit(clinic_id: UUID, visit_id: UUID, context: AuthCo
     context.db.add(OutboxEvent(clinic_id=clinic_id, event_type="visit.completed", aggregate_type="visit",
                                aggregate_id=str(visit.id), payload={"visit_id": str(visit.id), "patient_id": str(visit.patient_id)}))
     _audit(context, clinic_id, visit.patient_id, "visit.completed_by_doctor", "visit", visit.id)
+    patient_user_id = patient_user(context.db, clinic_id, visit.patient_id)
+    if patient_user_id:
+        notify_users(
+            context.db, clinic_id=clinic_id, recipient_user_ids=[patient_user_id],
+            actor_user_id=context.user.id, event_type="visit.completed",
+            title="Visit completed", body="Your doctor completed the visit. Your available records are in the patient portal.",
+            resource_type="visit", resource_id=visit.id, target_page="Health records",
+        )
     context.db.commit()
     return {"visit_id": visit.id, "status": visit.status, "ended_at": visit.ended_at}

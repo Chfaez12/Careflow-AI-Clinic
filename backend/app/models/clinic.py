@@ -25,3 +25,4 @@ class Clinic(Base):
     updated_at: Mapped[datetime]=mapped_column(DateTime(timezone=True),server_default=func.now(),onupdate=func.now(),nullable=False)
     staff_members=relationship("StaffMember",back_populates="clinic")
     patients=relationship("Patient",back_populates="clinic")
+    subscriptions=relationship("ClinicSubscription", back_populates="clinic", cascade="all, delete-orphan")

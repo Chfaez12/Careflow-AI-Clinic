@@ -1,0 +1,6 @@
+first_name,last_name,date_of_birth,sex,phone,email,address,emergency_contact_name,emergency_contact_phone
+Alex,Sample,1988-04-12,Female,+1-202-555-0101,alex.sample@example.com,"100 Example Street, Sample City",Jordan Sample,+1-202-555-0191
+Casey,Example,1975-09-23,Male,+1-202-555-0102,casey.example@example.com,"200 Demo Avenue, Sample City",Taylor Example,+1-202-555-0192
+Riley,Test,1996-01-08,Non-binary,+1-202-555-0103,riley.test@example.com,"300 Mockingbird Lane, Sample City",Morgan Test,+1-202-555-0193
+Jamie,Demo,2001-11-30,,+1-202-555-0104,jamie.demo@example.com,"400 Placeholder Road, Sample City",Avery Demo,+1-202-555-0194
+Robin,Fiction,1963-06-17,Female,+1-202-555-0105,robin.fiction@example.com,"500 Example Boulevard, Sample City",Quinn Fiction,+1-202-555-0195

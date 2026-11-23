@@ -36,4 +36,4 @@ export function Metric({label,value,change,icon,tone='mint'}){return <div classN
 export function EmptyInline({text}){return <div className="empty-inline"><span>✳</span>{text}</div>}
 export function EmptyState({title,description}){return <div className="page-error"><div className="error-symbol">✳</div><h2>{title}</h2><p>{description}</p></div>}
 export function SearchTools({value,onChange,placeholder='Search records'}){return <label className="table-search"><Icon name="search" size={17}/><input value={value} onChange={e=>onChange(e.target.value)} placeholder={placeholder}/></label>}
-export function Field({label,name,type='text',required=false,defaultValue,placeholder}){return <label className="field"><span>{label}</span><input name={name} type={type} required={required} defaultValue={defaultValue} placeholder={placeholder}/></label>}
+export function Field({label,name,type='text',required=false,defaultValue,placeholder,...inputProps}){return <label className="field"><span>{label}</span><input {...inputProps} name={name} type={type} required={required} defaultValue={defaultValue} placeholder={placeholder}/></label>}

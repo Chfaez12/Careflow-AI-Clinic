@@ -19,7 +19,6 @@ from app.repositories.audit_events import AuditEventRepository
 from app.repositories.clinics import ClinicRepository
 from app.repositories.clinic_setup import ClinicSetupRepository
 from app.repositories.staff_members import StaffMemberRepository
-from app.repositories.waitlist import WaitlistRepository
 from app.repositories.visits import VisitRepository
 from app.repositories.memberships import MembershipRepository
 from app.repositories.users import UserRepository
@@ -30,9 +29,9 @@ from app.schemas.receptionist_portal import (
     ReceptionAppointmentReschedule,
     WaitingRoomItem,
 )
-from app.schemas.waitlist import StaffWaitlistRead
 from app.services.scheduling_service import booking_fingerprint, validate_booking
 from app.services.auth_service import get_supabase_user
+from app.services.notification_service import notify_appointment_change
 
 
 router = APIRouter(prefix="/auth/clinics/{clinic_id}/reception", tags=["Receptionist Portal"])
@@ -56,44 +55,6 @@ def _get_day_bounds(clinic_id: UUID, context: AuthContext, requested_day: date |
         zone = timezone.utc
     day = requested_day or datetime.now(zone).date()
     return datetime.combine(day, time.min, tzinfo=zone), datetime.combine(day + timedelta(days=1), time.min, tzinfo=zone)
-
-
-@router.get("/waitlist", response_model=list[StaffWaitlistRead])
-async def get_reception_waitlist(
-    clinic_id: UUID,
-    include_closed: bool = Query(default=False),
-    context: AuthContext = Depends(require_clinic_role("receptionist", "clinic_admin")),
-):
-    if not context.user.is_super_admin:
-        membership = next((item for item in context.memberships if item.clinic_id == clinic_id and item.status == "active"), None)
-        if membership is None or membership.role == "receptionist":
-            staff = _get_receptionist(clinic_id, context)
-        elif membership.role != "clinic_admin":
-            raise HTTPException(status_code=403, detail="Receptionist or clinic admin access required.")
-    rows = WaitlistRepository(context.db).list_for_clinic(clinic_id, include_closed=include_closed)
-    AuditEventRepository(context.db).record(
-        clinic_id=clinic_id,
-        actor_user_id=context.user.id,
-        action="scheduling.waitlist.read",
-        resource_type="waitlist_collection",
-        details={"include_closed": include_closed, "result_count": len(rows)},
-    )
-    context.db.commit()
-    return [
-        {
-            "id": entry.id,
-            "patient_id": entry.patient_id,
-            "patient_name": f"{patient.first_name} {patient.last_name}",
-            "requested_staff_member_id": entry.requested_staff_member_id,
-            "earliest_at": entry.earliest_at,
-            "latest_at": entry.latest_at,
-            "reason": entry.reason,
-            "status": entry.status,
-            "offered_starts_at": offered_slot.starts_at if offered_slot else None,
-            "created_at": entry.created_at,
-        }
-        for entry, patient, offered_slot in rows
-    ]
 
 
 def _appointment_data(appointment: Appointment, patient) -> dict:
@@ -241,6 +202,13 @@ async def create_reception_appointment(
                  "assigned_staff_id": str(appointment.assigned_staff_id) if appointment.assigned_staff_id else None,
                  "room_id": str(appointment.room_id) if appointment.room_id else None},
     ))
+    patient_record = repository.get_patient(clinic_id, appointment.patient_id)
+    notify_appointment_change(
+        context.db, appointment=appointment,
+        patient_name=f"{patient_record.first_name} {patient_record.last_name}",
+        actor_user_id=context.user.id, event_type="appointment.booked",
+        title="New appointment booked", verb="was booked",
+    )
     AuditEventRepository(context.db).record(
         clinic_id=clinic_id,
         actor_user_id=context.user.id,
@@ -282,6 +250,7 @@ async def reschedule_reception_appointment(
         raise HTTPException(status_code=404, detail="Appointment not found in this clinic.")
     if appointment.status.casefold() not in EDITABLE_APPOINTMENT_STATUSES:
         raise HTTPException(status_code=409, detail="This appointment can no longer be rescheduled.")
+    previous_assigned_staff_id = appointment.assigned_staff_id
     values = body.model_dump(exclude_unset=True)
     assigned_id = values.get("assigned_staff_id", appointment.assigned_staff_id)
     doctor = _validate_assigned_doctor(repository, clinic_id, assigned_id)
@@ -303,6 +272,14 @@ async def reschedule_reception_appointment(
     appointment.room_id = room_id
     if "reason" in values:
         appointment.reason = body.reason
+    patient_record = repository.get_patient(clinic_id, appointment.patient_id)
+    notify_appointment_change(
+        context.db, appointment=appointment,
+        patient_name=f"{patient_record.first_name} {patient_record.last_name}",
+        actor_user_id=context.user.id, event_type="appointment.rescheduled",
+        title="Appointment rescheduled", verb="was rescheduled",
+        additional_staff_member_ids=(previous_assigned_staff_id,) if previous_assigned_staff_id else (),
+    )
     context.db.add(OutboxEvent(
         clinic_id=clinic_id,
         event_type="appointment.rescheduled",
@@ -343,7 +320,13 @@ async def cancel_reception_appointment(
         raise HTTPException(status_code=409, detail="This appointment can no longer be cancelled.")
     appointment.status = "cancelled"
     appointment.cancellation_reason = body.reason
-    WaitlistRepository(context.db).offer_next_for_slot(clinic_id, appointment)
+    patient_record = repository.get_patient(clinic_id, appointment.patient_id)
+    notify_appointment_change(
+        context.db, appointment=appointment,
+        patient_name=f"{patient_record.first_name} {patient_record.last_name}",
+        actor_user_id=context.user.id, event_type="appointment.cancelled",
+        title="Appointment cancelled", verb="was cancelled",
+    )
     context.db.add(OutboxEvent(
         clinic_id=clinic_id,
         event_type="appointment.cancelled",
@@ -402,6 +385,13 @@ async def check_in_appointment(
         aggregate_id=str(appointment.id),
         payload={"appointment_id": str(appointment.id), "visit_id": str(visit.id)},
     ))
+    patient_record = appointments.get_patient(clinic_id, appointment.patient_id)
+    notify_appointment_change(
+        context.db, appointment=appointment,
+        patient_name=f"{patient_record.first_name} {patient_record.last_name}",
+        actor_user_id=context.user.id, event_type="appointment.arrived",
+        title="Patient checked in", verb="was checked in",
+    )
     AuditEventRepository(context.db).record(
         clinic_id=clinic_id,
         actor_user_id=context.user.id,

@@ -8,7 +8,6 @@ class Patient(Base):
     __tablename__="patients"
     id: Mapped[UUID]=mapped_column(PGUUID(as_uuid=True), default=uuid4, server_default=func.gen_random_uuid(), primary_key=True)
     clinic_id: Mapped[UUID]=mapped_column(PGUUID(as_uuid=True), ForeignKey("clinics.id",ondelete="CASCADE"),index=True,nullable=False)
-    external_patient_id: Mapped[str|None]=mapped_column(String(100),index=True)
     first_name: Mapped[str]=mapped_column(String(100),nullable=False)
     last_name: Mapped[str]=mapped_column(String(100),nullable=False)
     date_of_birth: Mapped[date|None]=mapped_column(Date)

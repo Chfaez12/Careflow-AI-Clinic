@@ -12,7 +12,6 @@ from app.repositories.appointments import AppointmentRepository
 from app.repositories.audit_events import AuditEventRepository
 from app.repositories.care_team import CareTeamRepository
 from app.repositories.clinics import ClinicRepository
-from app.repositories.patient_portal import PatientPortalRepository
 from app.repositories.patients import PatientRepository
 from app.repositories.patient_vitals import PatientVitalRepository
 from app.repositories.staff_members import StaffMemberRepository
@@ -60,18 +59,6 @@ async def nurse_dashboard(
         clinic_id, starts_at, ends_at, patient_ids=patient_ids
     )
     visits = VisitRepository(context.db).list_for_patients(clinic_id, patient_ids)
-    portal_repository = PatientPortalRepository(context.db)
-    messages = portal_repository.list_clinic_messages(clinic_id, pending_only=True)
-    for message in messages:
-        portal_repository.add_access_audit(
-            clinic_id=clinic_id,
-            patient_id=message.patient_id,
-            actor_user_id=context.user.id,
-            action="patient.message.read_by_nurse",
-            resource_type="message",
-            resource_id=str(message.id),
-            details={"source": "nurse_portal", "purpose": "care_team_review"},
-        )
     audit = AuditEventRepository(context.db)
     for patient in patients:
         audit.record(
@@ -106,11 +93,6 @@ async def nurse_dashboard(
             {"id": visit.id, "patient_id": visit.patient_id, "status": visit.status,
              "started_at": visit.started_at}
             for visit in visits
-        ],
-        "messages_needing_review": [
-            {"id": message.id, "patient_id": message.patient_id, "body": message.body,
-             "triage_level": message.triage_level, "created_at": message.created_at}
-            for message in messages
         ],
     }
 

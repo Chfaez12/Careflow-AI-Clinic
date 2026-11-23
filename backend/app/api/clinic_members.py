@@ -5,6 +5,7 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, HTTPException, status
 
 from app.dependencies.auth import AuthContext, require_clinic_role
+from app.repositories.clinics import ClinicRepository
 from app.repositories.memberships import MembershipRepository
 from app.repositories.staff_members import StaffMemberRepository
 from app.repositories.users import UserRepository
@@ -37,17 +38,21 @@ async def list_members(
 @router.get("/membership")
 async def get_my_membership(
     clinic_id: UUID,
-    context: AuthContext = Depends(require_clinic_role(*MEMBER_ROLES)),
+    context: AuthContext = Depends(require_clinic_role(*MEMBER_ROLES, subscription_required=False)),
 ):
+    clinic = ClinicRepository(context.db).get(clinic_id)
+    if clinic is None or not clinic.is_active:
+        raise HTTPException(status_code=404, detail="Clinic not found or inactive.")
+    clinic_summary = {"id": clinic.id, "name": clinic.name}
     if context.user.is_super_admin:
-        return {"clinic_id": clinic_id, "role": "super_admin", "status": "active"}
+        return {"clinic_id": clinic_id, "role": "super_admin", "status": "active", "clinic": clinic_summary}
     membership = next(
         (item for item in context.memberships if item.clinic_id == clinic_id),
         None,
     )
     if membership is None:
         raise HTTPException(status_code=404, detail="Clinic membership not found.")
-    return membership_data(membership)
+    return {**membership_data(membership), "clinic": clinic_summary}
 
 
 @router.post("/invitations", status_code=status.HTTP_201_CREATED)

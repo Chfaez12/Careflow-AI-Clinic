@@ -11,6 +11,7 @@ from app.models.outbox_event import OutboxEvent
 from app.repositories.care_team import CareTeamRepository
 from app.repositories.audit_events import AuditEventRepository
 from app.repositories.patient_portal import PatientPortalRepository
+from app.repositories.patients import PatientRepository
 from app.repositories.staff_members import StaffMemberRepository
 from app.schemas.patient_portal import (
     InternalMessageCreate,
@@ -19,10 +20,11 @@ from app.schemas.patient_portal import (
     StaffMessageReplyRequest,
     StaffMessageThread,
 )
+from app.services.notification_service import notify_users, patient_user, staff_user
 
 
 router = APIRouter(prefix="/auth/clinics/{clinic_id}/messages", tags=["Clinic Messages"])
-STAFF_MESSAGE_ROLES = ("clinic_admin", "doctor", "nurse", "receptionist")
+STAFF_MESSAGE_ROLES = ("doctor", "receptionist")
 INTERNAL_MESSAGE_ROLES = ("clinic_admin", "doctor", "nurse", "billing_staff", "receptionist")
 
 
@@ -62,13 +64,14 @@ async def get_message_inbox(
         if staff is None or not staff.is_active or staff.role != "doctor":
             raise HTTPException(status_code=403, detail="An active doctor profile is required.")
         assigned_staff_id = staff.id
-    messages = repository.list_clinic_messages(
+    messages = repository.list_clinic_messages_with_patient(
         clinic_id,
         pending_only=pending_only,
         patient_ids=patient_ids,
         assigned_staff_id=assigned_staff_id,
     )
-    for message in messages:
+    response_messages = []
+    for message, patient in messages:
         repository.add_access_audit(
             clinic_id=clinic_id,
             patient_id=message.patient_id,
@@ -78,8 +81,17 @@ async def get_message_inbox(
             resource_id=str(message.id),
             details={"source": "clinic_message_inbox", "purpose": "staff_review"},
         )
+        response_messages.append(
+            PortalMessageRead.model_validate(message).model_copy(
+                update={
+                    "patient_name": (
+                        f"{patient.first_name} {patient.last_name}" if patient else None
+                    )
+                }
+            )
+        )
     context.db.commit()
-    return messages
+    return response_messages
 
 
 @router.post("/{message_id}/reply", response_model=PortalMessageRead, status_code=201)
@@ -148,16 +160,78 @@ async def reply_to_patient_message(
         resource_id=str(reply.id),
         details={"source": "clinic_message_inbox", "purpose": "staff_reply"},
     )
+    patient_user_id = patient_user(context.db, clinic_id, original.patient_id)
+    if patient_user_id:
+        notify_users(
+            context.db, clinic_id=clinic_id, recipient_user_ids=[patient_user_id],
+            actor_user_id=context.user.id, event_type="patient.message.replied",
+            title="Your clinic replied", body="Your care team sent you a secure message.",
+            resource_type="message", resource_id=reply.id, target_page="Messages",
+        )
     context.db.commit()
     context.db.refresh(reply)
     return reply
+
+
+@router.get("/patients/{patient_id}/conversation", response_model=list[PortalMessageRead])
+async def get_patient_message_conversation(
+    clinic_id: UUID,
+    patient_id: UUID,
+    context: AuthContext = Depends(require_clinic_role(*STAFF_MESSAGE_ROLES)),
+):
+    patient = PatientRepository(context.db).get_in_clinic(clinic_id, patient_id)
+    if patient is None:
+        raise HTTPException(status_code=404, detail="Patient not found in this clinic.")
+
+    patient_ids = _assigned_patient_ids(clinic_id, context)
+    if patient_ids is not None and patient_id not in patient_ids:
+        raise HTTPException(status_code=403, detail="This patient is not assigned to your care team.")
+
+    assigned_staff_id = None
+    membership = next(
+        (item for item in context.memberships if item.clinic_id == clinic_id and item.status == "active"),
+        None,
+    )
+    if membership is not None and membership.role == "doctor":
+        staff = StaffMemberRepository(context.db).get_for_user(clinic_id, context.user.id)
+        if staff is None or not staff.is_active or staff.role != "doctor":
+            raise HTTPException(status_code=403, detail="An active doctor profile is required.")
+        assigned_staff_id = staff.id
+
+    repository = PatientPortalRepository(context.db)
+    messages = repository.list_patient_conversation_with_sender(
+        clinic_id, patient_id, assigned_staff_id=assigned_staff_id,
+    )
+    result = [
+        PortalMessageRead.model_validate(message).model_copy(
+            update={
+                "patient_name": f"{patient.first_name} {patient.last_name}",
+                "sender_name": (
+                    sender.full_name if sender else f"{patient.first_name} {patient.last_name}"
+                ),
+            }
+        )
+        for message, sender in messages
+    ]
+    for message, _sender in messages:
+        repository.add_access_audit(
+            clinic_id=clinic_id,
+            patient_id=patient_id,
+            actor_user_id=context.user.id,
+            action="patient.message.conversation.read_by_staff",
+            resource_type="message",
+            resource_id=str(message.id),
+            details={"source": "clinic_message_inbox"},
+        )
+    context.db.commit()
+    return result
 
 
 @router.get("/{message_id}/thread", response_model=StaffMessageThread)
 async def get_staff_message_thread(
     clinic_id: UUID,
     message_id: UUID,
-    context: AuthContext = Depends(require_clinic_role(*INTERNAL_MESSAGE_ROLES)),
+    context: AuthContext = Depends(require_clinic_role(*STAFF_MESSAGE_ROLES)),
 ):
     repository = PatientPortalRepository(context.db)
     original = repository.get_clinic_message(clinic_id, message_id)
@@ -212,7 +286,12 @@ async def get_internal_conversation(
         details={"source": "clinic_messages", "recipient_staff_id": str(recipient.id)},
     )
     context.db.commit()
-    return messages
+    return [
+        InternalMessageRead.model_validate(message).model_copy(
+            update={"sender_name": sender.full_name if message.sender_staff_id == sender.id else recipient.full_name}
+        )
+        for message in messages
+    ]
 
 
 @router.get("/internal-recipients")
@@ -274,6 +353,14 @@ async def send_internal_message(
             "recipient_staff_id": str(recipient.id),
         },
     ))
+    recipient_user_id = staff_user(context.db, clinic_id, recipient.id)
+    if recipient_user_id:
+        notify_users(
+            context.db, clinic_id=clinic_id, recipient_user_ids=[recipient_user_id],
+            actor_user_id=context.user.id, event_type="staff.message.direct",
+            title="New staff message", body="You have a new internal clinic message.",
+            resource_type="staff_message", resource_id=internal.id, target_page="Messages",
+        )
     AuditEventRepository(context.db).record(
         clinic_id=clinic_id,
         actor_user_id=context.user.id,

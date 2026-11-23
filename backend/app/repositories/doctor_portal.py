@@ -69,10 +69,30 @@ class DoctorPortalRepository:
             Patient.clinic_id == clinic_id,
         ).order_by(Appointment.starts_at.asc()).all()
 
+    def list_appointments_by_view(self, clinic_id: UUID, staff_id: UUID, view: str, now: datetime):
+        query = self.session.query(Appointment, Patient).join(
+            Patient, Patient.id == Appointment.patient_id
+        ).filter(
+            Appointment.clinic_id == clinic_id,
+            Appointment.assigned_staff_id == staff_id,
+            Patient.clinic_id == clinic_id,
+        )
+        if view == "upcoming":
+            query = query.filter(
+                Appointment.starts_at >= now,
+                Appointment.status.notin_(("completed", "cancelled", "no_show")),
+            )
+        elif view == "completed":
+            query = query.filter(Appointment.status == "completed")
+        elif view == "previous":
+            query = query.filter(Appointment.starts_at < now)
+        return query.order_by(Appointment.starts_at.desc()).limit(200).all()
+
     def list_visits(self, clinic_id: UUID, staff_id: UUID, patient_ids: list[UUID] | None = None):
         query = self.session.query(Visit, Patient).join(Patient, Patient.id == Visit.patient_id).filter(
             Visit.clinic_id == clinic_id,
             Visit.clinician_staff_id == staff_id,
+            Visit.status.in_(("arrived", "in_room", "in_progress")),
             Patient.clinic_id == clinic_id,
         )
         if patient_ids is not None:

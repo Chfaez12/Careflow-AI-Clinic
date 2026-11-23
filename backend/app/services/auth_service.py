@@ -1,14 +1,31 @@
 import asyncio
+import time
 
 import httpx
 from fastapi import HTTPException, status
+import jwt
 from supabase import create_client
 from supabase.lib.client_options import SyncClientOptions
 
 from app.core.config import settings
 
 
-async def auth_request(path: str, *, method: str = "POST", payload: dict | None = None,access_token: str | None = None) -> dict:
+_JWKS_TTL_SECONDS = 300
+_ALLOWED_SUPABASE_JWT_ALGORITHMS = {"ES256", "RS256"}
+_jwks_keys: list[dict] = []
+_jwks_expires_at = 0.0
+_jwks_last_forced_refresh = 0.0
+_jwks_lock = asyncio.Lock()
+
+
+async def auth_request(
+    path: str,
+    *,
+    method: str = "POST",
+    payload: dict | None = None,
+    access_token: str | None = None,
+    params: dict | None = None,
+) -> dict:
     headers = {"apikey": settings.supabase_publishable_key,"Content-Type": "application/json"}
     if access_token:
         headers["Authorization"] = f"Bearer {access_token}"
@@ -19,6 +36,7 @@ async def auth_request(path: str, *, method: str = "POST", payload: dict | None 
                 method,
                 f"{settings.supabase_url.rstrip('/')}/auth/v1/{path.lstrip('/')}",
                 headers=headers,
+                params=params,
                 json=payload,
             )
     except httpx.RequestError as exc:
@@ -45,7 +63,81 @@ async def auth_request(path: str, *, method: str = "POST", payload: dict | None 
 
 
 async def get_supabase_user(access_token: str) -> dict:
-    return await auth_request("user", method="GET", access_token=access_token)
+    """Validate an access JWT locally using cached Supabase signing keys.
+
+    Supabase access tokens are signed JWTs. Fetching `/auth/v1/user` for every
+    protected API request added an external network round trip to every call.
+    A short-lived JWKS cache preserves signature, issuer, audience, and expiry
+    validation while avoiding those repeated requests.
+    """
+    global _jwks_keys, _jwks_expires_at, _jwks_last_forced_refresh
+
+    try:
+        header = jwt.get_unverified_header(access_token)
+    except jwt.PyJWTError as exc:
+        raise HTTPException(status_code=401, detail="Invalid or expired session.") from exc
+
+    algorithm = header.get("alg")
+    key_id = header.get("kid")
+    if algorithm not in _ALLOWED_SUPABASE_JWT_ALGORITHMS or not isinstance(key_id, str):
+        raise HTTPException(status_code=401, detail="Unsupported or invalid session token.")
+
+    async def fetch_jwks(*, force: bool = False) -> list[dict]:
+        global _jwks_keys, _jwks_expires_at, _jwks_last_forced_refresh
+        if not force and _jwks_keys and time.monotonic() < _jwks_expires_at:
+            return _jwks_keys
+        if force and _jwks_keys and time.monotonic() - _jwks_last_forced_refresh < 30:
+            return _jwks_keys
+        async with _jwks_lock:
+            if not force and _jwks_keys and time.monotonic() < _jwks_expires_at:
+                return _jwks_keys
+            if force and _jwks_keys and time.monotonic() - _jwks_last_forced_refresh < 30:
+                return _jwks_keys
+            try:
+                async with httpx.AsyncClient(timeout=5.0) as client:
+                    response = await client.get(settings.jwt_jwks_url)
+                response.raise_for_status()
+                key_set = response.json()
+                keys = key_set.get("keys") if isinstance(key_set, dict) else None
+                if not isinstance(keys, list) or not keys:
+                    raise ValueError("JWKS response did not contain signing keys")
+            except (httpx.HTTPError, ValueError) as exc:
+                raise HTTPException(
+                    status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                    detail="Authentication signing keys are temporarily unavailable.",
+                ) from exc
+            _jwks_keys = keys
+            _jwks_expires_at = time.monotonic() + _JWKS_TTL_SECONDS
+            if force:
+                _jwks_last_forced_refresh = time.monotonic()
+            return _jwks_keys
+
+    keys = await fetch_jwks()
+    jwk_data = next((key for key in keys if key.get("kid") == key_id), None)
+    if jwk_data is None:
+        # Refresh once to pick up a rotated Supabase signing key.
+        keys = await fetch_jwks(force=True)
+        jwk_data = next((key for key in keys if key.get("kid") == key_id), None)
+    if jwk_data is None or (jwk_data.get("alg") and jwk_data["alg"] != algorithm):
+        raise HTTPException(status_code=401, detail="Invalid or expired session.")
+
+    try:
+        signing_key = jwt.PyJWK.from_dict(jwk_data, algorithm=algorithm).key
+        claims = jwt.decode(
+            access_token,
+            signing_key,
+            algorithms=sorted(_ALLOWED_SUPABASE_JWT_ALGORITHMS),
+            audience="authenticated",
+            issuer=f"{settings.supabase_url.rstrip('/')}/auth/v1",
+            options={"require": ["exp", "sub", "iss", "aud"]},
+        )
+    except jwt.PyJWTError as exc:
+        raise HTTPException(status_code=401, detail="Invalid or expired session.") from exc
+
+    subject = claims.get("sub")
+    if not isinstance(subject, str) or not subject:
+        raise HTTPException(status_code=401, detail="Invalid authenticated user.")
+    return {**claims, "id": subject}
 
 
 def _admin_client():

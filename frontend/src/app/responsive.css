@@ -1,0 +1,823 @@
+/* Shared responsive behavior for all CareFlow portals and workspace views. */
+html,
+body {
+  width: 100%;
+  overflow-x: hidden;
+}
+
+.app-shell,
+.main-area,
+.page-content,
+.panel,
+.content-grid > *,
+.settings-layout > * {
+  min-width: 0;
+}
+
+.page-content {
+  width: 100%;
+}
+
+.table-wrap {
+  max-width: 100%;
+  overscroll-behavior-x: contain;
+  -webkit-overflow-scrolling: touch;
+}
+
+.panel-heading,
+.filters-row,
+.table-actions,
+.settings-actions,
+.modal-actions,
+.order-actions {
+  flex-wrap: wrap;
+}
+
+.mono-id,
+.platform-detail-item > strong,
+.visit-fact > strong,
+.record-section,
+.patient-timeline-item p {
+  overflow-wrap: anywhere;
+}
+
+.modal-backdrop {
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.modal-card {
+  width: min(100%, 780px);
+  max-height: min(90dvh, 900px);
+  overflow-y: auto;
+}
+
+.notification-wrap {
+  position: relative;
+  z-index: 45;
+}
+
+.notification-count {
+  position: absolute;
+  top: -4px;
+  right: -6px;
+  min-width: 17px;
+  height: 17px;
+  padding: 0 4px;
+  display: grid;
+  place-items: center;
+  border: 2px solid #fff;
+  border-radius: 999px;
+  background: #c86f61;
+  color: #fff;
+  font-size: 8px;
+  font-weight: 700;
+}
+
+.notification-menu {
+  position: absolute;
+  top: calc(100% + 10px);
+  right: 0;
+  width: min(360px, calc(100vw - 24px));
+  max-height: min(72vh, 560px);
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  border: 1px solid #e7eeea;
+  border-radius: 13px;
+  background: #fff;
+  box-shadow: 0 18px 44px #203b3024;
+}
+
+.notification-menu-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 13px 15px;
+  border-bottom: 1px solid #edf1ef;
+}
+
+.notification-menu-head > div,
+.notification-copy {
+  min-width: 0;
+}
+
+.notification-menu-head strong,
+.notification-menu-head small {
+  display: block;
+}
+
+.notification-menu-head strong {
+  color: #3e544a;
+  font-size: 12px;
+}
+
+.notification-menu-head small {
+  margin-top: 3px;
+  color: #909d96;
+  font-size: 9px;
+}
+
+.notification-menu-head > button {
+  flex: none;
+  border: 0;
+  background: transparent;
+  color: #4c8571;
+  font-size: 9px;
+  font-weight: 700;
+}
+
+.notification-list {
+  min-height: 60px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.notification-item {
+  width: 100%;
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 12px 14px;
+  border: 0;
+  border-bottom: 1px solid #f0f3f1;
+  background: #f7fbf8;
+  text-align: left;
+  cursor: pointer;
+}
+
+.notification-item:hover {
+  background: #eff6f1;
+}
+
+.notification-item.read {
+  background: #fff;
+}
+
+.notification-unread-dot {
+  flex: none;
+  width: 7px;
+  height: 7px;
+  margin-top: 4px;
+  border-radius: 50%;
+  background: #64a084;
+}
+
+.notification-item.read .notification-unread-dot {
+  background: transparent;
+}
+
+.notification-copy {
+  display: grid;
+  gap: 4px;
+}
+
+.notification-copy strong {
+  color: #40554d;
+  font-size: 10px;
+}
+
+.notification-copy small {
+  color: #76867e;
+  font-size: 9px;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+
+.notification-copy time {
+  color: #9aa59f;
+  font-size: 8px;
+}
+
+.notification-empty {
+  padding: 25px 16px;
+  color: #87958e;
+  text-align: center;
+  font-size: 10px;
+}
+
+@media (max-width: 900px) {
+  .settings-layout,
+  .import-top,
+  .staff-chat-layout,
+  .visit-content,
+  .patient-message-layout {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (max-width: 1100px) {
+  .sidebar {
+    width: min(280px, 86vw);
+    transform: translateX(-105%);
+    transition: transform .25s ease;
+    box-shadow: 12px 0 30px #1e373115;
+  }
+
+  .sidebar.open {
+    transform: translateX(0);
+  }
+
+  .main-area {
+    margin-left: 0;
+  }
+
+  .mobile-menu,
+  .mobile-close {
+    display: grid;
+  }
+
+  .mobile-scrim {
+    display: block;
+    position: fixed;
+    inset: 0;
+    z-index: 9;
+    border: 0;
+    background: #1d33335c;
+  }
+
+  .topbar {
+    padding-inline: clamp(16px, 3vw, 32px);
+  }
+
+  .page-content {
+    padding: clamp(22px, 3vw, 34px) clamp(16px, 3vw, 32px) 48px;
+  }
+}
+
+@media (max-width: 760px) {
+  .auth-layout {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .auth-story {
+    min-height: 240px;
+  }
+
+  .auth-panel {
+    min-height: auto;
+    padding: 34px 22px 24px;
+  }
+
+  .auth-panel-footer {
+    position: static;
+    width: 100%;
+    margin-top: 25px;
+  }
+
+  .topbar {
+    height: 62px;
+    gap: 8px;
+    padding-inline: 12px;
+  }
+
+  .topbar-left {
+    flex: 1 1 auto;
+    min-width: 0;
+    gap: 7px;
+  }
+
+  .breadcrumb {
+    min-width: 0;
+    max-width: 42vw;
+    gap: 5px;
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+    font-size: 10px;
+  }
+
+  .breadcrumb strong {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .topbar-actions {
+    flex: 0 0 auto;
+    gap: 6px;
+  }
+
+  .clinic-select {
+    max-width: min(24vw, 125px);
+  }
+
+  .page-content {
+    padding: 22px 14px 38px;
+  }
+
+  .page-intro,
+  .welcome-row {
+    align-items: flex-start;
+    flex-direction: column;
+    gap: 12px;
+    margin-bottom: 20px;
+  }
+
+  .page-intro h1,
+  .welcome-row h1 {
+    font-size: clamp(21px, 6vw, 27px);
+    overflow-wrap: anywhere;
+  }
+
+  .page-intro p,
+  .welcome-row p {
+    max-width: 65ch;
+  }
+
+  .page-intro > .button,
+  .welcome-row > .button,
+  .page-intro > .patient-action-menu,
+  .welcome-row > .patient-action-menu {
+    align-self: flex-start;
+  }
+
+  .metric-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 9px;
+  }
+
+  .metric-card {
+    min-width: 0;
+    min-height: 104px;
+    padding: 12px;
+  }
+
+  .metric-bottom {
+    flex-wrap: wrap;
+    gap: 4px 7px;
+  }
+
+  .metric-bottom strong {
+    font-size: clamp(17px, 5vw, 23px);
+    overflow-wrap: anywhere;
+  }
+
+  .content-grid,
+  .content-grid.admin-grid,
+  .settings-layout,
+  .patient-message-layout,
+  .staff-chat-layout,
+  .visit-content,
+  .import-top {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 10px;
+  }
+
+  .panel {
+    padding: 15px;
+    margin-bottom: 11px;
+  }
+
+  .panel-heading {
+    align-items: flex-start;
+    gap: 9px;
+  }
+
+  .panel-heading > * {
+    min-width: 0;
+  }
+
+  .panel-heading > .table-search {
+    width: min(100%, 220px);
+  }
+
+  .table-search input {
+    width: 100%;
+    min-width: 0;
+  }
+
+  .filters-row {
+    align-items: stretch;
+  }
+
+  .filters-row > * {
+    flex: 1 1 180px;
+    min-width: 0;
+  }
+
+  .settings-form,
+  .vitals-form {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .settings-form > *,
+  .vitals-form > * {
+    grid-column: 1 / -1;
+    min-width: 0;
+  }
+
+  .settings-actions,
+  .vitals-notes {
+    grid-column: 1 / -1;
+  }
+
+  .field-row {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .care-team-assign-form,
+  .no-show-controls {
+    align-items: stretch;
+    flex-direction: column;
+  }
+
+  .no-show-controls .field {
+    width: 100%;
+  }
+
+  .hours-edit-row {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+
+  .hours-edit-row > strong {
+    flex: 1 1 45%;
+  }
+
+  .hours-edit-row > .closed-toggle {
+    margin-left: auto;
+  }
+
+  .hours-edit-row > input[type="time"] {
+    flex: 1 1 38%;
+    width: auto;
+    min-width: 88px;
+    height: 36px;
+    font-size: 10px;
+  }
+
+  .hours-edit-row > span {
+    flex: 0 0 auto;
+  }
+
+  .inbox-layout {
+    grid-template-columns: minmax(0, 1fr);
+    min-height: 0;
+  }
+
+  .inbox-list {
+    max-height: 250px;
+    overflow: auto;
+    border-right: 0;
+    border-bottom: 1px solid #edf1ef;
+  }
+
+  .conversation-panel,
+  .staff-conversation {
+    min-height: 380px;
+  }
+
+  .staff-recipient-list {
+    max-height: 230px;
+    overflow-y: auto;
+  }
+
+  .conversation-head {
+    min-height: 58px;
+    height: auto;
+    padding: 10px 12px;
+    gap: 8px;
+  }
+
+  .message-tabs {
+    max-width: 100%;
+    overflow-x: auto;
+    white-space: nowrap;
+    scrollbar-width: thin;
+  }
+
+  .conversation-body {
+    padding: 13px;
+  }
+
+  .message-bubble,
+  .staff-message-list .message-bubble {
+    max-width: 92%;
+    overflow-wrap: anywhere;
+  }
+
+  .reply-controls {
+    align-items: flex-start;
+    flex-wrap: wrap;
+  }
+
+  .reply-controls > span {
+    max-width: 100%;
+  }
+
+  .team-summary {
+    align-items: flex-start;
+    flex-wrap: wrap;
+    padding: 16px;
+  }
+
+  .team-summary-copy {
+    min-width: 0;
+    flex: 1 1 100%;
+  }
+
+  .team-stat {
+    flex: 1 1 90px;
+  }
+
+  .upload-form,
+  .table-actions,
+  .modal-actions,
+  .platform-detail-actions,
+  .order-actions {
+    align-items: stretch;
+    flex-wrap: wrap;
+  }
+
+  .upload-form > *,
+  .table-actions > .button,
+  .modal-actions > .button {
+    max-width: 100%;
+  }
+
+  .import-drop {
+    padding: 22px 14px;
+  }
+
+  .file-picker {
+    max-width: 100%;
+  }
+
+  .visit-summary-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .visit-fact {
+    min-width: 0;
+    padding: 10px;
+  }
+
+  .platform-detail-grid,
+  .patient-facts-grid,
+  .patient-edit-form {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .import-detail-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .patient-chart-toolbar {
+    align-items: flex-start;
+    flex-direction: column;
+  }
+
+  .patient-edit-form > .field,
+  .patient-edit-form > .modal-actions {
+    grid-column: 1 / -1;
+  }
+
+  .patient-timeline-item,
+  .timeline-event-head,
+  .timeline-event-meta {
+    min-width: 0;
+  }
+
+  .timeline-event-head {
+    align-items: flex-start;
+    flex-wrap: wrap;
+  }
+
+  .recovery-layout {
+    min-height: 100dvh;
+    justify-content: flex-start;
+    padding: 86px 14px 52px;
+  }
+
+  .recovery-brand {
+    top: 18px;
+    left: 14px;
+    right: 14px;
+  }
+
+  .recovery-card {
+    padding: 23px 19px;
+  }
+
+  .recovery-footer {
+    bottom: 14px;
+  }
+
+  .toast {
+    width: max-content;
+    max-width: calc(100vw - 24px);
+    line-height: 1.45;
+  }
+}
+
+@media (max-width: 480px) {
+  .topbar {
+    padding-inline: 8px;
+  }
+
+  .topbar-left,
+  .topbar-actions {
+    gap: 4px;
+  }
+
+  .breadcrumb {
+    max-width: 37vw;
+    font-size: 9px;
+  }
+
+  .mobile-menu,
+  .top-avatar,
+  .notification {
+    width: 30px;
+    height: 30px;
+  }
+
+  .clinic-select {
+    max-width: clamp(72px, 24vw, 104px);
+    padding-inline: 4px;
+    font-size: 8px;
+  }
+
+  .page-content {
+    padding-inline: 10px;
+  }
+
+  .metric-grid {
+    gap: 7px;
+  }
+
+  .metric-card {
+    padding: 10px;
+    min-height: 96px;
+  }
+
+  .metric-label {
+    font-size: 8px;
+  }
+
+  .metric-bottom strong {
+    font-size: clamp(15px, 5vw, 20px);
+  }
+
+  .panel {
+    padding: 12px;
+  }
+
+  .field-row,
+  .vitals-form,
+  .settings-form,
+  .platform-detail-grid,
+  .patient-facts-grid,
+  .patient-edit-form,
+  .import-detail-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .patient-edit-form > .field,
+  .patient-edit-form > .modal-actions {
+    grid-column: 1;
+  }
+
+  .visit-summary-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .schedule-line {
+    grid-template-columns: 42px 3px minmax(0, 1fr);
+    gap: 7px;
+    padding: 8px 0;
+  }
+
+  .schedule-line > .status-badge {
+    grid-column: 3;
+    justify-self: start;
+  }
+
+  .appointment-date {
+    width: 38px;
+    height: 40px;
+  }
+
+  .team-summary {
+    padding: 13px;
+  }
+
+  .table-actions {
+    gap: 7px;
+  }
+
+  .table-actions > span {
+    flex: 1 1 100%;
+    text-align: center;
+  }
+
+  .modal-backdrop {
+    padding: 10px;
+    place-items: start center;
+  }
+
+  .modal-card,
+  .platform-detail-card {
+    padding: 15px;
+    border-radius: 13px;
+  }
+
+  .pending-box {
+    padding: 24px 18px;
+  }
+
+  .auth-panel {
+    padding-inline: 18px;
+  }
+}
+
+@media (max-width: 360px) {
+  .breadcrumb {
+    max-width: 32vw;
+  }
+
+  .clinic-select {
+    max-width: 74px;
+  }
+
+  .notification {
+    display: none;
+  }
+
+  .global-search:focus-within .search-box {
+    width: min(70vw, 240px);
+  }
+
+  .global-search-results {
+    width: min(70vw, 240px);
+  }
+
+  .nav-item {
+    font-size: 11px;
+  }
+}
+
+@media (max-height: 520px) and (orientation: landscape) {
+  .auth-layout {
+    min-height: 100dvh;
+  }
+
+  .auth-story,
+  .auth-panel {
+    min-height: 100dvh;
+  }
+
+  .auth-panel {
+    justify-content: flex-start;
+    overflow-y: auto;
+  }
+
+  .sidebar {
+    height: 100dvh;
+    overflow-y: auto;
+  }
+}
+/* SaaS subscription checkout and return pages. */
+.subscription-status-row{display:flex;align-items:center;justify-content:space-between;gap:20px;flex-wrap:wrap;padding:4px 0 10px}
+.subscription-status-row>div{display:grid;gap:8px}
+.subscription-manage-actions{display:flex;gap:8px;flex-wrap:wrap;justify-content:flex-end}
+.subscription-label{font-size:9px;letter-spacing:.11em;color:#84918b;font-weight:700}
+.subscription-current{display:flex;align-items:center;gap:10px;color:#52635d;font-size:11px}
+.subscription-note{color:#72817a;font-size:11px;line-height:1.6;margin:8px 0 0;max-width:720px}
+.subscription-plan-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px;margin-top:18px}
+.subscription-plan-card{background:#fff;border:1px solid #e5ece8;border-radius:16px;padding:23px;box-shadow:0 8px 24px #28433708;display:flex;flex-direction:column;align-items:flex-start;min-height:300px}
+.subscription-plan-top{width:100%;display:flex;justify-content:space-between;align-items:flex-start}
+.subscription-plan-top h2{font:700 24px var(--serif);color:#344b44;margin:7px 0 0;letter-spacing:-.5px}
+.subscription-plan-mark{width:35px;height:35px;border-radius:12px;background:#eef5f0;color:#53816d;display:grid;place-items:center}
+.subscription-cadence{color:#3a564b;font-size:13px;font-weight:700;margin:18px 0 5px}
+.subscription-plan-note{font-size:11px;color:#82908a;margin:0 0 17px;line-height:1.6}
+.subscription-includes{display:grid;gap:9px;color:#61736a;font-size:10px;margin-bottom:22px}
+.subscription-plan-card>.button{margin-top:auto}
+.subscription-footnote{color:#85918c;font-size:10px;line-height:1.6;margin:14px 2px}
+.subscription-actions{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin:12px 0 30px}
+.subscription-actions>span{font-size:10px;color:#87928d}
+.subscription-error{margin-top:12px}
+.subscription-locked .global-search,.subscription-locked .notification-wrap,.subscription-locked .clinic-select{display:none!important}
+.subscription-required{min-height:58vh;display:flex;flex-direction:column;justify-content:center;align-items:flex-start;max-width:560px;margin:0 auto;padding:30px}
+.subscription-required-mark{width:46px;height:46px;border-radius:15px;background:#fff1e9;color:#bd826b;display:grid;place-items:center;margin-bottom:20px}
+.subscription-required h1{font:700 28px var(--serif);letter-spacing:-.6px;color:#344b44;margin:9px 0}
+.subscription-required p{font-size:12px;line-height:1.8;color:#7d8984;margin:0 0 18px;max-width:500px}
+.platform-subscription-filters{display:flex;gap:8px;flex-wrap:wrap}
+.platform-subscription-filters select{min-width:125px;height:34px;border:1px solid #e4ebe7;border-radius:9px;background:#fff;color:#51635b;padding:0 10px;font:inherit;font-size:10px}
+.platform-subscription-email{display:block;color:#8a9690;font-size:9px;margin-top:4px}
+.platform-subscription-actions{display:flex;align-items:center;justify-content:space-between;gap:12px;margin:12px 0;padding:14px;border:1px solid #e9eeeb;border-radius:12px}
+.platform-subscription-actions p{margin:0;color:#788780;font-size:10px;line-height:1.6}
+.platform-subscription-pagination{display:flex;align-items:center;justify-content:space-between;gap:10px;padding-top:14px;color:#84918b;font-size:10px}
+.platform-subscription-pagination>div{display:flex;gap:7px}
+.billing-return-page{min-height:100vh;background:#f5f7f6;display:grid;place-items:center;padding:24px}
+.billing-return-card{width:min(100%,490px);background:#fff;border:1px solid #e5ece8;border-radius:20px;padding:38px;box-shadow:0 20px 60px #28433710;display:flex;align-items:flex-start;flex-direction:column}
+.billing-return-mark{width:44px;height:44px;border-radius:15px;background:#edf3ef;color:#5d806d;display:grid;place-items:center;font-size:21px;margin-bottom:22px}
+.billing-return-mark.success{background:#e8f4eb;color:#388456}
+.billing-return-card h1{font:700 30px var(--serif);letter-spacing:-.7px;color:#30483f;margin:8px 0 10px}
+.billing-return-card p{font-size:12px;line-height:1.8;color:#788780;margin:0 0 23px}
+.billing-return-card small{font-size:9px;line-height:1.6;color:#929d98;margin-top:16px}
+@media(max-width:680px){.subscription-plan-grid{grid-template-columns:1fr;gap:10px}.subscription-plan-card{min-height:0;padding:18px}.subscription-status-row{align-items:flex-start}.subscription-manage-actions{justify-content:flex-start}.platform-subscription-actions{align-items:flex-start;flex-direction:column}.billing-return-card{padding:25px}.billing-return-card h1{font-size:25px}.subscription-required{min-height:50vh;padding:16px}.subscription-required h1{font-size:24px}.platform-subscription-filters select{flex:1;min-width:110px}.platform-subscription-pagination{align-items:flex-start;flex-direction:column}.platform-subscription-pagination>div{width:100%;justify-content:space-between}}

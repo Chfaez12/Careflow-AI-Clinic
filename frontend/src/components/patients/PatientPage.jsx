@@ -1,13 +1,16 @@
 "use client";
 
 import { useState } from 'react';
-import { Button, EmptyInline, HeaderIntro, Icon, Panel, SearchTools, StatusBadge, dateLabel, initials, pretty, timeLabel } from '../shared/ui';
-import { request, downloadFile } from '../../lib/api';
+import { Button, EmptyInline, Field, HeaderIntro, Icon, Panel, SearchTools, StatusBadge, dateLabel, initials, pretty, timeLabel } from '../shared/ui';
+import { request } from '../../lib/api';
+import { AddPatientMenu } from './PatientActions';
 
 export function PatientPage({ role, data, search, setSearch, setModal, clinicId, reload, notify }) {
   const patients = Array.isArray(data) ? data : data?.items || [];
-  const canCreate = !['patient', 'nurse'].includes(role);
+  const canCreate = ['clinic_admin', 'receptionist'].includes(role);
   const isClinicAdmin = role === 'clinic_admin';
+  const isReceptionist = role === 'receptionist';
+  const canAssignCareTeam = isReceptionist;
   const isDoctor = role === 'doctor';
   const isNurse = role === 'nurse';
   const [chart, setChart] = useState(null);
@@ -35,7 +38,7 @@ export function PatientPage({ role, data, search, setSearch, setModal, clinicId,
         request(`/auth/clinics/${clinicId}/patients/${patientId}`),
         request(`/auth/clinics/${clinicId}/patients/${patientId}/timeline?limit=100&offset=0`),
       ];
-      if (isClinicAdmin) {
+      if (canAssignCareTeam) {
         tasks.push(request(`/auth/clinics/${clinicId}/care-team/assignments?patient_id=${patientId}`));
         tasks.push(request(`/auth/clinics/${clinicId}/messages/internal-recipients`));
       } else if (isNurse) {
@@ -43,8 +46,8 @@ export function PatientPage({ role, data, search, setSearch, setModal, clinicId,
       }
       const results = await Promise.all(tasks);
       const [patient, timeline] = results;
-      const assignments = isClinicAdmin ? results[2] : [];
-      const recipients = isClinicAdmin ? results[3] : [];
+      const assignments = canAssignCareTeam ? results[2] : [];
+      const recipients = canAssignCareTeam ? results[3] : [];
       const vitals = isNurse ? results[2] : [];
       setChart({ patient, timeline: timeline.items || [], timelineHasMore: timeline.has_more, assignments, vitals });
       setStaffOptions(recipients.filter((item) => ['doctor', 'nurse'].includes(item.role)));
@@ -67,7 +70,6 @@ export function PatientPage({ role, data, search, setSearch, setModal, clinicId,
     const body = {
       first_name: form.first_name,
       last_name: form.last_name,
-      external_patient_id: form.external_patient_id || null,
       date_of_birth: form.date_of_birth || null,
       sex: form.sex || null,
       phone: form.phone || null,
@@ -139,20 +141,12 @@ export function PatientPage({ role, data, search, setSearch, setModal, clinicId,
     }
   };
 
-  const exportAudit = async (format) => {
-    try {
-      await downloadFile(`/auth/clinics/${clinicId}/audit-log/patients/${chart.patient.id}/export.${format}`, `patient-audit.${format}`);
-    } catch (error) {
-      setChartError(error.message);
-    }
-  };
-
   return <>
-    <HeaderIntro eyebrow="PEOPLE FIRST" title={role === 'doctor' || role === 'nurse' ? 'The people in your care.' : 'Patients'} description="Every patient record, thoughtfully organized and easy to reach." action={canCreate && <Button icon="plus" onClick={() => setModal({ type: 'patient' })}>Add patient</Button>} />
-    <Panel title="Patient directory" subtitle={`${patients.length} records in your view`} action={<SearchTools value={search} onChange={setSearch} />}>
-      {patients.length ? <div className="table-wrap"><table><thead><tr><th>PATIENT</th><th>DATE OF BIRTH</th><th>CONTACT</th><th>RECORD ID</th><th>ADDED</th><th /></tr></thead><tbody>
-        {patients.map((patient, index) => <tr key={patient.id}><td><div className="patient-cell"><div className={`avatar avatar-${index % 4}`}>{initials(`${patient.first_name} ${patient.last_name}`)}</div><span><strong>{patient.first_name} {patient.last_name}</strong><small>{patient.email || 'Patient record'}</small></span></div></td><td>{dateLabel(patient.date_of_birth)}</td><td>{patient.phone || '—'}</td><td><span className="mono-id">{patient.external_patient_id || patient.id?.slice(0, 8)}</span></td><td>{dateLabel(patient.created_at)}</td><td><button className="button button-quiet compact" onClick={() => openChart(patient.id)}>View chart</button></td></tr>)}
-      </tbody></table></div> : <div className="empty-state"><span>✳</span><h3>No patient records yet</h3><p>Add your first patient or import existing records to get started.</p>{canCreate && <Button icon="plus" onClick={() => setModal({ type: 'patient' })}>Add patient</Button>}</div>}
+    <HeaderIntro eyebrow="PEOPLE FIRST" title={role === 'doctor' || role === 'nurse' ? 'The people in your care.' : 'Patients'} description="Every patient record, thoughtfully organized and easy to reach." action={canCreate && (isClinicAdmin?<AddPatientMenu setModal={setModal}/>:<Button icon="plus" onClick={() => setModal({ type: 'patient' })}>Add patient</Button>)} />
+      <Panel title="Patient directory" subtitle={`${patients.length} records in your view`} action={<SearchTools value={search} onChange={setSearch} />}>
+      {patients.length ? <div className="table-wrap"><table><thead><tr><th>PATIENT</th><th>DATE OF BIRTH</th><th>CONTACT</th><th>ADDED</th><th /></tr></thead><tbody>
+        {patients.map((patient, index) => <tr key={patient.id}><td><div className="patient-cell"><div className={`avatar avatar-${index % 4}`}>{initials(`${patient.first_name} ${patient.last_name}`)}</div><span><strong>{patient.first_name} {patient.last_name}</strong><small>{patient.email || 'Patient record'}</small></span></div></td><td>{dateLabel(patient.date_of_birth)}</td><td>{patient.phone || '—'}</td><td>{dateLabel(patient.created_at)}</td><td><button className="button button-quiet compact" onClick={() => openChart(patient.id)}>View chart</button></td></tr>)}
+      </tbody></table></div> : <div className="empty-state"><span>✳</span><h3>No patient records yet</h3><p>{canCreate ? 'Add your first patient or import existing records to get started.' : 'Patients will appear here when they are assigned to your care team.'}</p>{canCreate && <Button icon="plus" onClick={() => setModal({ type: 'patient' })}>Add patient</Button>}</div>}
     </Panel>
 
     {chart && <div className="modal-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget && !saving) setChart(null); }}>
@@ -161,17 +155,16 @@ export function PatientPage({ role, data, search, setSearch, setModal, clinicId,
         {chartBusy && <div className="page-loading"><span className="spinner dark" />Loading patient chart…</div>}
         {chartError && <div className="form-message">{chartError}</div>}
         {!chartBusy && chart.patient && <>
-          <div className="patient-chart-toolbar"><div><StatusBadge value="Active record" /><span className="mono-id">ID {chart.patient.id}</span></div><div className="table-actions">{isClinicAdmin && <><Button quiet compact onClick={() => exportAudit('csv')}>Audit CSV</Button><Button quiet compact onClick={() => exportAudit('pdf')}>Audit PDF</Button><Button quiet compact onClick={() => setEdit((value) => !value)}>{edit ? 'Cancel edit' : 'Edit record'}</Button></>}</div></div>
+          <div className="patient-chart-toolbar"><div><StatusBadge value="Active record" /><span className="mono-id">ID {chart.patient.id}</span></div><div className="table-actions">{isClinicAdmin && <Button quiet compact onClick={() => setEdit((value) => !value)}>{edit ? 'Cancel edit' : 'Edit record'}</Button>}</div></div>
           {edit && isClinicAdmin ? <form className="patient-edit-form" onSubmit={savePatient}>
             <div className="field-row"><PatientField label="First name" name="first_name" value={chart.patient.first_name} required/><PatientField label="Last name" name="last_name" value={chart.patient.last_name} required/></div>
             <div className="field-row"><PatientField label="Date of birth" name="date_of_birth" type="date" value={chart.patient.date_of_birth}/><PatientField label="Sex" name="sex" value={chart.patient.sex}/></div>
             <div className="field-row"><PatientField label="Email" name="email" type="email" value={chart.patient.email}/><PatientField label="Phone" name="phone" value={chart.patient.phone}/></div>
-            <PatientField label="External patient ID" name="external_patient_id" value={chart.patient.external_patient_id}/>
             <PatientField label="Address" name="address" value={chart.patient.address}/>
             <div className="field-row"><PatientField label="Emergency contact" name="emergency_contact_name" value={chart.patient.emergency_contact_name}/><PatientField label="Emergency contact phone" name="emergency_contact_phone" value={chart.patient.emergency_contact_phone}/></div>
             <div className="modal-actions"><Button type="submit" disabled={saving}>{saving ? 'Saving…' : 'Save patient record'}</Button></div>
-          </form> : <div className="patient-facts-grid"><PatientFact label="Date of birth" value={dateLabel(chart.patient.date_of_birth)}/><PatientFact label="Sex" value={pretty(chart.patient.sex || '—')}/><PatientFact label="Email" value={chart.patient.email}/><PatientFact label="Phone" value={chart.patient.phone}/><PatientFact label="External ID" value={chart.patient.external_patient_id}/><PatientFact label="Address" value={chart.patient.address}/><PatientFact label="Emergency contact" value={chart.patient.emergency_contact_name}/><PatientFact label="Emergency phone" value={chart.patient.emergency_contact_phone}/></div>}
-          {isClinicAdmin && <Panel title="Care team" subtitle="Assign active doctors or nurses to this patient.">
+          </form> : <div className="patient-facts-grid"><PatientFact label="Date of birth" value={dateLabel(chart.patient.date_of_birth)}/><PatientFact label="Sex" value={pretty(chart.patient.sex || '—')}/><PatientFact label="Email" value={chart.patient.email}/><PatientFact label="Phone" value={chart.patient.phone}/><PatientFact label="Address" value={chart.patient.address}/><PatientFact label="Emergency contact" value={chart.patient.emergency_contact_name}/><PatientFact label="Emergency phone" value={chart.patient.emergency_contact_phone}/></div>}
+          {canAssignCareTeam && <Panel title="Care team" subtitle="Assign active doctors or nurses to this patient.">
             <form className="care-team-assign-form" onSubmit={assignStaff}><select value={staffId} onChange={(event) => setStaffId(event.target.value)} required><option value="">Choose a doctor or nurse</option>{staffOptions.map((staff) => <option key={staff.staff_member_id} value={staff.staff_member_id}>{staff.full_name} · {pretty(staff.role)}</option>)}</select><Button type="submit" disabled={saving || !staffId}>Assign staff</Button></form>
             <div className="table-wrap"><table><thead><tr><th>STAFF MEMBER</th><th>ROLE</th><th>ASSIGNED</th><th /></tr></thead><tbody>{(chart.assignments || []).map((assignment) => <tr key={assignment.id}><td>{assignment.staff_name}</td><td>{pretty(assignment.staff_role)}</td><td>{dateLabel(assignment.assigned_at)}</td><td><button className="button button-quiet compact" disabled={saving} onClick={() => removeAssignment(assignment)}>Remove</button></td></tr>)}</tbody></table>{!chart.assignments?.length && <EmptyInline text="No staff are assigned to this patient yet." />}</div>
           </Panel>}

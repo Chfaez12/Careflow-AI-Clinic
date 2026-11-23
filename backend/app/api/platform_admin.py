@@ -8,9 +8,11 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from app.dependencies.auth import AuthContext, require_platform_admin
 from app.repositories.clinics import ClinicRepository
 from app.repositories.memberships import MembershipRepository
+from app.repositories.platform_subscriptions import PlatformSubscriptionRepository
 from app.repositories.users import UserRepository
 from app.schemas.admin import DeleteClinicRequest
 from app.services.account_service import membership_data, profile_data
+from app.services.notification_service import notify_platform_admins
 
 
 router = APIRouter(prefix="/auth/platform", tags=["Platform Administration"])
@@ -72,6 +74,7 @@ async def get_clinic(clinic_id: UUID, context: AuthContext = Depends(require_pla
     if clinic is None:
         raise HTTPException(status_code=404, detail="Clinic not found.")
     members = MembershipRepository(context.db).list_clinic_members(clinic_id)
+    subscription, _ = PlatformSubscriptionRepository(context.db).get_for_clinic(clinic_id)
     return {
         "id": clinic.id,
         "name": clinic.name,
@@ -83,6 +86,13 @@ async def get_clinic(clinic_id: UUID, context: AuthContext = Depends(require_pla
         "deleted_at": clinic.deleted_at,
         "created_at": clinic.created_at,
         "member_count": len(members),
+        "subscription": {
+            "status": subscription.status,
+            "plan_interval": subscription.plan_interval,
+            "current_period_end": subscription.current_period_end,
+            "cancel_at_period_end": subscription.cancel_at_period_end,
+            "price_id": subscription.price_id,
+        } if subscription else {"status": "not_subscribed"},
     }
 
 
@@ -118,6 +128,11 @@ async def delete_clinic(
     clinic.is_active = False
     clinic.deleted_at = datetime.now(timezone.utc)
     clinic.deleted_by_user_id = context.user.id
+    notify_platform_admins(
+        context.db, actor_user_id=context.user.id, event_type="platform.clinic.deleted",
+        title="Clinic archived", body=f"{clinic.name} was archived.",
+        resource_type="clinic", resource_id=clinic.id, target_page="Clinics",
+    )
     context.db.commit()
     return {"id": clinic.id, "name": clinic.name, "deleted_at": clinic.deleted_at}
 
@@ -139,5 +154,10 @@ async def restore_clinic(
     clinic.deleted_by_user_id = None
     clinic.is_active = clinic.is_active_before_delete if clinic.is_active_before_delete is not None else True
     clinic.is_active_before_delete = None
+    notify_platform_admins(
+        context.db, actor_user_id=context.user.id, event_type="platform.clinic.restored",
+        title="Clinic restored", body=f"{clinic.name} was restored.",
+        resource_type="clinic", resource_id=clinic.id, target_page="Clinics",
+    )
     context.db.commit()
     return {"id": clinic.id, "name": clinic.name, "is_active": clinic.is_active}

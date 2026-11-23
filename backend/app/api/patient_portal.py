@@ -1,7 +1,6 @@
 """Self-service patient portal endpoints."""
 
 import re
-from datetime import datetime, timezone
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Response, status
@@ -11,7 +10,6 @@ from app.dependencies.auth import AuthContext, require_clinic_role
 from app.models.appointment import Appointment
 from app.models.message import Message
 from app.models.outbox_event import OutboxEvent
-from app.models.waitlist_entry import WaitlistEntry
 from app.repositories.appointments import AppointmentRepository
 from app.repositories.care_team import CareTeamRepository
 from app.repositories.clinic_setup import ClinicSetupRepository
@@ -19,7 +17,6 @@ from app.repositories.clinics import ClinicRepository
 from app.repositories.patient_portal import PatientPortalRepository
 from app.repositories.patients import PatientRepository
 from app.repositories.staff_members import StaffMemberRepository
-from app.repositories.waitlist import WaitlistRepository
 from app.schemas.patient_portal import (
     AppointmentBookingRequest,
     AppointmentCancelRequest,
@@ -30,8 +27,8 @@ from app.schemas.patient_portal import (
     PortalMessageCreate,
     PortalMessageRead,
 )
-from app.schemas.waitlist import WaitlistJoinRequest, WaitlistRead
 from app.services.scheduling_service import booking_fingerprint, validate_booking
+from app.services.notification_service import notify_appointment_change, notify_users, staff_user
 
 
 router = APIRouter(prefix="/auth/clinics/{clinic_id}/portal", tags=["Patient Portal"])
@@ -94,27 +91,6 @@ def _triage_message(body: str) -> str:
     if any(term in text for term in administrative_terms):
         return "administrative"
     return "routine"
-
-
-def _waitlist_data(entry: WaitlistEntry, offered_appointment: Appointment | None = None) -> dict:
-    return {
-        "id": entry.id,
-        "clinic_id": entry.clinic_id,
-        "patient_id": entry.patient_id,
-        "requested_staff_member_id": entry.requested_staff_member_id,
-        "earliest_at": entry.earliest_at,
-        "latest_at": entry.latest_at,
-        "reason": entry.reason,
-        "status": entry.status,
-        "offered_appointment_id": entry.offered_appointment_id,
-        "appointment_id": entry.appointment_id,
-        "offered_at": entry.offered_at,
-        "offer_expires_at": entry.offer_expires_at,
-        "offered_starts_at": offered_appointment.starts_at if offered_appointment else None,
-        "offered_ends_at": offered_appointment.ends_at if offered_appointment else None,
-        "created_at": entry.created_at,
-        "updated_at": entry.updated_at,
-    }
 
 
 @router.get("/me")
@@ -222,175 +198,6 @@ async def list_my_appointments(
     return appointments
 
 
-@router.get("/waitlist", response_model=list[WaitlistRead])
-async def list_my_waitlist_entries(
-    clinic_id: UUID,
-    context: AuthContext = Depends(require_clinic_role("patient")),
-):
-    patient = _get_linked_patient(clinic_id, context)
-    repository = WaitlistRepository(context.db)
-    entries = repository.list_for_patient(clinic_id, patient.id)
-    _audit_portal_action(
-        PatientPortalRepository(context.db), clinic_id=clinic_id, patient_id=patient.id,
-        context=context, action="patient.portal.waitlist.read", resource_type="waitlist_collection",
-    )
-    context.db.commit()
-    return [
-        _waitlist_data(entry, context.db.query(Appointment).filter_by(
-            clinic_id=clinic_id, id=entry.offered_appointment_id,
-        ).first() if entry.offered_appointment_id else None)
-        for entry in entries
-    ]
-
-
-@router.post("/waitlist", response_model=WaitlistRead, status_code=status.HTTP_201_CREATED)
-async def join_waitlist(
-    clinic_id: UUID,
-    body: WaitlistJoinRequest,
-    context: AuthContext = Depends(require_clinic_role("patient")),
-):
-    patient = _get_linked_patient(clinic_id, context)
-    now = datetime.now(timezone.utc)
-    if body.earliest_at <= now:
-        raise HTTPException(status_code=422, detail="Waitlist window must start in the future.")
-    if body.requested_staff_member_id and CareTeamRepository(context.db).get_assigned_doctor(
-        clinic_id, patient.id, body.requested_staff_member_id,
-    ) is None:
-        raise HTTPException(status_code=403, detail="You can wait for a doctor assigned to your care team.")
-    repository = WaitlistRepository(context.db)
-    if repository.has_open_entry(clinic_id, patient.id):
-        raise HTTPException(status_code=409, detail="You already have an active waitlist request for this clinic.")
-    entry = WaitlistEntry(
-        clinic_id=clinic_id,
-        patient_id=patient.id,
-        requested_staff_member_id=body.requested_staff_member_id,
-        earliest_at=body.earliest_at,
-        latest_at=body.latest_at,
-        reason=body.reason.strip() if body.reason else None,
-        status="waiting",
-    )
-    repository.add(entry)
-    context.db.flush()
-    _audit_portal_action(
-        PatientPortalRepository(context.db), clinic_id=clinic_id, patient_id=patient.id,
-        context=context, action="patient.portal.waitlist.joined", resource_type="waitlist_entry",
-        resource_id=str(entry.id),
-    )
-    context.db.commit()
-    context.db.refresh(entry)
-    return _waitlist_data(entry)
-
-
-@router.delete("/waitlist/{entry_id}", status_code=status.HTTP_204_NO_CONTENT)
-async def leave_waitlist(
-    clinic_id: UUID,
-    entry_id: UUID,
-    context: AuthContext = Depends(require_clinic_role("patient")),
-):
-    patient = _get_linked_patient(clinic_id, context)
-    repository = WaitlistRepository(context.db)
-    entry = repository.get_for_patient(clinic_id, patient.id, entry_id, for_update=True)
-    if entry is None:
-        raise HTTPException(status_code=404, detail="Waitlist request not found.")
-    if entry.status not in {"waiting", "offered"}:
-        raise HTTPException(status_code=409, detail="This waitlist request is already closed.")
-    offered_appointment = None
-    if entry.status == "offered" and entry.offered_appointment_id:
-        offered_appointment = AppointmentRepository(context.db).get(clinic_id, entry.offered_appointment_id)
-    entry.status = "cancelled"
-    if offered_appointment is not None:
-        repository.offer_next_for_slot(clinic_id, offered_appointment)
-    _audit_portal_action(
-        PatientPortalRepository(context.db), clinic_id=clinic_id, patient_id=patient.id,
-        context=context, action="patient.portal.waitlist.cancelled", resource_type="waitlist_entry",
-        resource_id=str(entry.id),
-    )
-    context.db.commit()
-
-
-@router.post("/waitlist/{entry_id}/accept", response_model=PortalAppointmentRead, status_code=status.HTTP_201_CREATED)
-async def accept_waitlist_offer(
-    clinic_id: UUID,
-    entry_id: UUID,
-    response: Response,
-    idempotency_key: str = Header(alias="Idempotency-Key", min_length=8, max_length=100),
-    context: AuthContext = Depends(require_clinic_role("patient")),
-):
-    patient = _get_linked_patient(clinic_id, context)
-    entries = WaitlistRepository(context.db)
-    entry = entries.get_for_patient(clinic_id, patient.id, entry_id, for_update=True)
-    if entry is None:
-        raise HTTPException(status_code=404, detail="Waitlist request not found.")
-    if entry.status == "booked" and entry.appointment_id:
-        booked = AppointmentRepository(context.db).get(clinic_id, entry.appointment_id)
-        if booked is not None:
-            response.status_code = status.HTTP_200_OK
-            return booked
-    if entry.status != "offered" or entry.offered_appointment_id is None:
-        raise HTTPException(status_code=409, detail="This waitlist entry has no active slot offer.")
-    slot = AppointmentRepository(context.db).get(clinic_id, entry.offered_appointment_id)
-    if slot is None or slot.status != "cancelled":
-        entry.status = "expired"
-        context.db.commit()
-        raise HTTPException(status_code=409, detail="The offered appointment slot is no longer available.")
-    if entry.offer_expires_at is None or entry.offer_expires_at <= datetime.now(timezone.utc):
-        entry.status = "expired"
-        entries.offer_next_for_slot(clinic_id, slot)
-        context.db.commit()
-        raise HTTPException(status_code=409, detail="This slot offer has expired. A new offer will be sent if another slot opens.")
-
-    appointments = AppointmentRepository(context.db)
-    if appointments.lock_patient(clinic_id, patient.id) is None:
-        raise HTTPException(status_code=404, detail="Patient record not found.")
-    doctor = next((item for item in ClinicSetupRepository(context.db).list_active_doctors(clinic_id)
-                   if item.id == slot.assigned_staff_id), None)
-    if doctor is None or CareTeamRepository(context.db).get_assigned_doctor(clinic_id, patient.id, doctor.id) is None:
-        raise HTTPException(status_code=403, detail="The offered doctor is no longer assigned to your care team.")
-    if appointments.lock_staff(clinic_id, doctor.id) is None:
-        raise HTTPException(status_code=409, detail="The offered doctor is no longer active.")
-    if slot.room_id and appointments.lock_room(clinic_id, slot.room_id) is None:
-        slot.room_id = None
-    fingerprint = booking_fingerprint(
-        patient_id=patient.id, starts_at=slot.starts_at, ends_at=slot.ends_at,
-        assigned_staff_id=doctor.id, room_id=slot.room_id, reason=entry.reason,
-    )
-    existing = appointments.get_by_idempotency_key(clinic_id, idempotency_key)
-    if existing is not None:
-        if existing.request_fingerprint != fingerprint:
-            raise HTTPException(status_code=409, detail="This Idempotency-Key was already used for another request.")
-        response.status_code = status.HTTP_200_OK
-        return existing
-    validate_booking(
-        ClinicSetupRepository(context.db), ClinicRepository(context.db).get(clinic_id),
-        starts_at=slot.starts_at, ends_at=slot.ends_at, staff_member_id=doctor.id,
-        patient_id=patient.id, room_id=slot.room_id,
-    )
-    appointment = Appointment(
-        clinic_id=clinic_id, patient_id=patient.id, assigned_staff_id=doctor.id,
-        room_id=slot.room_id, idempotency_key=idempotency_key,
-        request_fingerprint=fingerprint, starts_at=slot.starts_at, ends_at=slot.ends_at,
-        reason=entry.reason, status="scheduled", source="patient_waitlist",
-    )
-    appointments.add(appointment)
-    context.db.flush()
-    entry.status = "booked"
-    entry.appointment_id = appointment.id
-    context.db.add(OutboxEvent(
-        clinic_id=clinic_id, event_type="appointment.booked",
-        aggregate_type="appointment", aggregate_id=str(appointment.id),
-        payload={"appointment_id": str(appointment.id), "patient_id": str(patient.id),
-                 "assigned_staff_id": str(doctor.id), "source": "waitlist"},
-    ))
-    _audit_portal_action(
-        PatientPortalRepository(context.db), clinic_id=clinic_id, patient_id=patient.id,
-        context=context, action="patient.portal.waitlist.offer_accepted",
-        resource_type="appointment", resource_id=str(appointment.id),
-    )
-    context.db.commit()
-    context.db.refresh(appointment)
-    return appointment
-
-
 @router.post("/appointments", response_model=PortalAppointmentRead, status_code=status.HTTP_201_CREATED)
 async def book_appointment(
     clinic_id: UUID,
@@ -449,6 +256,12 @@ async def book_appointment(
         payload={"appointment_id": str(appointment.id), "patient_id": str(patient.id),
                  "assigned_staff_id": str(doctor.id), "room_id": str(body.room_id) if body.room_id else None},
     ))
+    notify_appointment_change(
+        context.db, appointment=appointment,
+        patient_name=f"{patient.first_name} {patient.last_name}",
+        actor_user_id=context.user.id, event_type="appointment.booked",
+        title="New appointment booked", verb="was booked",
+    )
     _audit_portal_action(
         portal_repository, clinic_id=clinic_id, patient_id=patient.id, context=context,
         action="patient.portal.appointment.booked", resource_type="appointment",
@@ -487,6 +300,7 @@ async def reschedule_appointment(
         raise HTTPException(status_code=404, detail="Appointment not found.")
     if appointment.status.casefold() not in PATIENT_MUTABLE_APPOINTMENT_STATUSES:
         raise HTTPException(status_code=409, detail="This appointment cannot be rescheduled.")
+    previous_assigned_staff_id = appointment.assigned_staff_id
     setup = ClinicSetupRepository(context.db)
     doctor = next((item for item in setup.list_active_doctors(clinic_id) if item.id == body.assigned_staff_id), None)
     if doctor is None or CareTeamRepository(context.db).get_assigned_doctor(clinic_id, patient.id, body.assigned_staff_id) is None:
@@ -506,6 +320,13 @@ async def reschedule_appointment(
     appointment.room_id = body.room_id
     if body.reason is not None:
         appointment.reason = body.reason
+    notify_appointment_change(
+        context.db, appointment=appointment,
+        patient_name=f"{patient.first_name} {patient.last_name}",
+        actor_user_id=context.user.id, event_type="appointment.rescheduled",
+        title="Appointment rescheduled", verb="was rescheduled",
+        additional_staff_member_ids=(previous_assigned_staff_id,) if previous_assigned_staff_id else (),
+    )
     _audit_portal_action(
         repository, clinic_id=clinic_id, patient_id=patient.id, context=context,
         action="patient.portal.appointment.rescheduled", resource_type="appointment",
@@ -540,7 +361,12 @@ async def cancel_appointment(
         raise HTTPException(status_code=409, detail="This appointment cannot be cancelled.")
     appointment.status = "cancelled"
     appointment.cancellation_reason = body.reason
-    WaitlistRepository(context.db).offer_next_for_slot(clinic_id, appointment)
+    notify_appointment_change(
+        context.db, appointment=appointment,
+        patient_name=f"{patient.first_name} {patient.last_name}",
+        actor_user_id=context.user.id, event_type="appointment.cancelled",
+        title="Appointment cancelled", verb="was cancelled",
+    )
     _audit_portal_action(
         repository, clinic_id=clinic_id, patient_id=patient.id, context=context,
         action="patient.portal.appointment.cancelled", resource_type="appointment",
@@ -565,13 +391,18 @@ async def list_my_messages(
 ):
     patient = _get_linked_patient(clinic_id, context)
     repository = PatientPortalRepository(context.db)
-    messages = repository.list_messages(clinic_id, patient.id)
+    messages = repository.list_messages_with_sender(clinic_id, patient.id)
     _audit_portal_action(
         repository, clinic_id=clinic_id, patient_id=patient.id, context=context,
         action="patient.portal.messages.read", resource_type="message_collection",
     )
     context.db.commit()
-    return messages
+    return [
+        PortalMessageRead.model_validate(message).model_copy(
+            update={"sender_name": sender.full_name if sender else None}
+        )
+        for message, sender in messages
+    ]
 
 
 @router.get("/doctors", response_model=list[PortalDoctorRead])
@@ -655,6 +486,14 @@ async def send_patient_message(
             "triage_level": message.triage_level,
         },
     ))
+    recipient_user_id = staff_user(context.db, clinic_id, target.id)
+    if recipient_user_id:
+        notify_users(
+            context.db, clinic_id=clinic_id, recipient_user_ids=[recipient_user_id],
+            actor_user_id=context.user.id, event_type="patient.message.received",
+            title="New patient message", body="A patient sent your clinic a secure message.",
+            resource_type="message", resource_id=message.id, target_page="Messages",
+        )
     _audit_portal_action(
         repository, clinic_id=clinic_id, patient_id=patient.id, context=context,
         action="patient.portal.message.sent", resource_type="message",

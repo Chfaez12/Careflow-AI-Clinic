@@ -42,7 +42,6 @@ class PatientRepository:
                 Patient.last_name.ilike(term),
                 Patient.email.ilike(term),
                 Patient.phone.ilike(term),
-                Patient.external_patient_id.ilike(term),
             ))
         return query.order_by(Patient.last_name, Patient.first_name).limit(limit).offset(offset).all()
 
@@ -54,21 +53,6 @@ class PatientRepository:
 
     def add(self, patient: Patient) -> None:
         self.session.add(patient)
-
-    def external_id_exists(
-        self,
-        clinic_id: UUID,
-        external_patient_id: str,
-        *,
-        exclude_patient_id: UUID | None = None,
-    ) -> bool:
-        query = self.session.query(Patient.id).filter(
-            Patient.clinic_id == clinic_id,
-            Patient.external_patient_id == external_patient_id,
-        )
-        if exclude_patient_id is not None:
-            query = query.filter(Patient.id != exclude_patient_id)
-        return query.first() is not None
 
     def email_exists(self, clinic_id: UUID, email: str) -> bool:
         return self.session.query(Patient.id).filter(

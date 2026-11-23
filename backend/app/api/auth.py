@@ -39,7 +39,7 @@ from app.services.account_service import (
     session_result,
     verified_at,
 )
-from app.services.auth_service import auth_request, delete_auth_user, get_supabase_user
+from app.services.auth_service import auth_request, delete_auth_user
 
 
 router = APIRouter(prefix="/auth", tags=["Authentication"])
@@ -259,7 +259,10 @@ async def exchange_supabase_session(
     db: Session = Depends(get_db),
 ):
     """Validate a Supabase email-link session and store it in HTTP-only cookies."""
-    auth_user = await get_supabase_user(body.access_token)
+    # Email-link exchange is infrequent and needs the complete current Supabase
+    # user record (for example, email confirmation metadata). Keep this call
+    # remote; normal authenticated API requests use local cached-JWKS checks.
+    auth_user = await auth_request("user", method="GET", access_token=body.access_token)
     try:
         user_id = UUID(auth_user["id"])
     except (KeyError, ValueError) as exc:
@@ -336,8 +339,8 @@ async def request_password_reset(body: EmailRequest):
         "recover",
         payload={
             "email": str(body.email),
-            "redirect_to": f"{settings.frontend_url.rstrip('/')}/auth/reset-password",
         },
+        params={"redirect_to": f"{settings.frontend_url.rstrip('/')}/auth/reset-password"},
     )
     return {"message": "If an account exists for that email, recovery instructions have been sent."}
 

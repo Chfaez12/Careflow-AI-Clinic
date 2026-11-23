@@ -158,6 +158,9 @@ export function PlatformPage({ page, data, setSearch, search, notify, reload }) 
                   <DetailItem label="Created" value={dateLabel(detail.data.created_at)} />
                   <DetailItem label="Members" value={detail.data.member_count} />
                   <div className="platform-detail-item"><span>Status</span><StatusBadge value={detail.data.deleted_at ? 'Deleted' : detail.data.is_active ? 'Active' : 'Inactive'} /></div>
+                  <div className="platform-detail-item"><span>Subscription</span><StatusBadge value={detail.data.subscription?.status || 'not_subscribed'} /></div>
+                  <DetailItem label="Billing interval" value={detail.data.subscription?.plan_interval ? pretty(detail.data.subscription.plan_interval) : '—'} />
+                  <DetailItem label="Billing period ends" value={dateLabel(detail.data.subscription?.current_period_end)} />
                 </div>
                 <Panel title="Clinic members" subtitle={`${detail.members?.length || 0} memberships`}>
                   <div className="table-wrap">

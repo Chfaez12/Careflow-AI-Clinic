@@ -3,7 +3,7 @@ from uuid import UUID
 
 from dataclasses import dataclass
 
-from sqlalchemy import case
+from sqlalchemy import case, func
 from sqlalchemy.orm import Session
 
 from app.models.allergy import Allergy
@@ -15,6 +15,7 @@ from app.models.message import Message
 from app.models.order import Order
 from app.models.outbox_event import OutboxEvent
 from app.models.patient import Patient
+from app.models.staff_member import StaffMember
 from app.models.visit import Visit
 
 
@@ -131,6 +132,17 @@ class PatientPortalRepository:
         ).order_by(Message.created_at.desc()).limit(200).all()
         return list(reversed(rows))
 
+    def list_messages_with_sender(self, clinic_id: UUID, patient_id: UUID) -> list[tuple[Message, StaffMember | None]]:
+        rows = self.session.query(Message, StaffMember).outerjoin(
+            StaffMember,
+            (StaffMember.id == Message.sender_staff_id) & (StaffMember.clinic_id == clinic_id),
+        ).filter(
+            Message.clinic_id == clinic_id,
+            Message.patient_id == patient_id,
+            Message.channel == "portal",
+        ).order_by(Message.created_at.desc()).limit(200).all()
+        return list(reversed(rows))
+
     def list_clinic_messages(
         self,
         clinic_id: UUID,
@@ -162,6 +174,73 @@ class PatientPortalRepository:
             else_=2,
         )
         return query.order_by(priority, Message.created_at.asc()).limit(200).all()
+
+    def list_clinic_messages_with_patient(
+        self,
+        clinic_id: UUID,
+        *,
+        pending_only: bool = True,
+        patient_ids: list[UUID] | None = None,
+        assigned_staff_id: UUID | None = None,
+    ) -> list[tuple[Message, Patient | None]]:
+        # Rank messages inside the filtered inbox first so the database returns
+        # only the newest message per patient instead of transferring up to
+        # 200 messages and making the browser group them.
+        ranked = self.session.query(
+            Message.id.label("message_id"),
+            func.row_number().over(
+                partition_by=Message.patient_id,
+                order_by=(Message.created_at.desc(), Message.id.desc()),
+            ).label("thread_rank"),
+        ).filter(
+            Message.clinic_id == clinic_id,
+            Message.channel == "portal",
+        )
+        if pending_only:
+            ranked = ranked.filter(
+                Message.direction == "inbound",
+                Message.status == "needs_review",
+            )
+        if patient_ids is not None:
+            if not patient_ids:
+                return []
+            ranked = ranked.filter(Message.patient_id.in_(patient_ids))
+        if assigned_staff_id is not None:
+            ranked = ranked.filter(Message.assigned_staff_id == assigned_staff_id)
+        ranked = ranked.subquery()
+
+        query = self.session.query(Message, Patient).join(
+            ranked,
+            (ranked.c.message_id == Message.id) & (ranked.c.thread_rank == 1),
+        ).outerjoin(
+            Patient,
+            (Patient.id == Message.patient_id) & (Patient.clinic_id == clinic_id),
+        )
+        priority = case(
+            (Message.triage_level == "emergency", 0),
+            (Message.triage_level == "urgent", 1),
+            else_=2,
+        )
+        return query.order_by(priority, Message.created_at.desc()).limit(200).all()
+
+    def list_patient_conversation_with_sender(
+        self,
+        clinic_id: UUID,
+        patient_id: UUID,
+        *,
+        assigned_staff_id: UUID | None = None,
+    ) -> list[tuple[Message, StaffMember | None]]:
+        query = self.session.query(Message, StaffMember).outerjoin(
+            StaffMember,
+            (StaffMember.id == Message.sender_staff_id) & (StaffMember.clinic_id == clinic_id),
+        ).filter(
+            Message.clinic_id == clinic_id,
+            Message.patient_id == patient_id,
+            Message.channel == "portal",
+        )
+        if assigned_staff_id is not None:
+            query = query.filter(Message.assigned_staff_id == assigned_staff_id)
+        return query.order_by(Message.created_at.asc()).limit(500).all()
 
     def get_clinic_message(self, clinic_id: UUID, message_id: UUID) -> Message | None:
         return self.session.query(Message).filter_by(

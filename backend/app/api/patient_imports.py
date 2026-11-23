@@ -3,7 +3,6 @@
 import csv
 import hashlib
 import io
-from pathlib import Path
 from uuid import UUID, uuid4
 
 from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile, status
@@ -20,6 +19,7 @@ from app.repositories.patients import PatientRepository
 from app.schemas.patient import PatientCreate
 from app.schemas.patient_import import ImportBatchResult, ImportPreview, PatientImportErrorRead, PatientImportJobRead
 from app.services.storage_service import FlociS3StorageService
+from app.services.notification_service import clinic_members, notify_users
 
 
 router = APIRouter(prefix="/auth/clinics/{clinic_id}/imports/patients", tags=["Patient Import"])
@@ -84,7 +84,11 @@ async def upload_patient_import(
     file: UploadFile = File(...),
     context: AuthContext = Depends(require_clinic_role("clinic_admin")),
 ):
-    filename = Path(file.filename or "patients.csv").name[:255]
+    # Preserve the original basename in the S3 key while stripping path
+    # components from either Windows or POSIX client paths.
+    filename = (file.filename or "patients.csv").replace("\\", "/").rsplit("/", 1)[-1].strip()[:255]
+    if not filename:
+        filename = "patients.csv"
     if not filename.lower().endswith(".csv"):
         raise HTTPException(status_code=415, detail="Upload a .csv file.")
     content = await file.read(MAX_UPLOAD_BYTES + 1)
@@ -93,7 +97,7 @@ async def upload_patient_import(
     if len(content) > MAX_UPLOAD_BYTES:
         raise HTTPException(status_code=413, detail="CSV file exceeds the 20 MB upload limit.")
     job_id = uuid4()
-    storage_key = f"{clinic_id}/{job_id}/source.csv"
+    storage_key = f"{clinic_id}/{job_id}/{filename}"
     storage = FlociS3StorageService()
     await storage.upload_import(storage_key, content)
     job = PatientImportJob(
@@ -156,18 +160,11 @@ async def preview_patient_import(clinic_id: UUID, job_id: UUID, context: AuthCon
         for field, message in header_errors:
             imports.add_error(PatientImportError(clinic_id=clinic_id, job_id=job.id, row_number=1, field=field, message=message, row_data={"headers": headers}))
             invalid_rows.add(1)
-    patient_repository = PatientRepository(context.db)
-    seen_external_ids: set[str] = set()
     valid_count = 0
     if not header_errors:
         for row_number, raw in rows:
             try:
                 patient = _row_values(raw)
-                external_id = patient.external_patient_id
-                if external_id and (external_id in seen_external_ids or patient_repository.external_id_exists(clinic_id, external_id)):
-                    raise ValueError("external_patient_id is already used in this clinic or this file")
-                if external_id:
-                    seen_external_ids.add(external_id)
                 valid_count += 1
             except (ValidationError, ValueError) as exc:
                 if isinstance(exc, ValidationError):
@@ -175,7 +172,7 @@ async def preview_patient_import(clinic_id: UUID, job_id: UUID, context: AuthCon
                     issues = [(str(issue["loc"][0]) if issue.get("loc") else "row", issue.get("msg", "Invalid value.")) for issue in errors]
                 else:
                     message = str(exc)
-                    field = "external_patient_id" if "external_patient_id" in message else "email" if "email" in message else "row"
+                    field = "email" if "email" in message else "row"
                     issues = [(field, message)]
                 invalid_rows.add(row_number)
                 for field, message in issues:
@@ -233,27 +230,14 @@ async def run_patient_import_batch(
         raise HTTPException(status_code=409, detail="CSV headers are invalid; upload a corrected file.")
     selected = [(number, row) for number, row in rows if number >= job.next_row][:batch_size]
     patient_repository = PatientRepository(context.db)
-    seen_external_ids: set[str] = set()
     for row_number, raw in selected:
         is_already_invalid = imports.has_row_error(clinic_id, job.id, row_number)
         try:
             patient_data = _row_values(raw)
-            external_id = patient_data.external_patient_id
-            duplicate_field = None
-            duplicate_message = None
-            if external_id and (external_id in seen_external_ids or patient_repository.external_id_exists(clinic_id, external_id)):
-                duplicate_field, duplicate_message = "external_patient_id", "external_patient_id is already used in this clinic"
-            if duplicate_field:
-                if not is_already_invalid:
-                    imports.add_error(PatientImportError(clinic_id=clinic_id, job_id=job.id, row_number=row_number,
-                        field=duplicate_field, message=duplicate_message, row_data=raw))
-                continue
             if not is_already_invalid:
                 patient = Patient(clinic_id=clinic_id, **patient_data.model_dump())
                 patient_repository.add(patient)
                 context.db.flush()
-                if external_id:
-                    seen_external_ids.add(external_id)
         except (ValidationError, ValueError) as exc:
             if not is_already_invalid:
                 errors = exc.errors() if isinstance(exc, ValidationError) else None
@@ -270,6 +254,15 @@ async def run_patient_import_batch(
     job.error_count = context.db.query(PatientImportError.id).filter_by(clinic_id=clinic_id, job_id=job.id).count()
     _audit(context, clinic_id, "patient_import.batch_processed", job.id,
            {"batch_rows": len(selected), "processed_rows": job.processed_rows, "complete": complete})
+    if complete:
+        notify_users(
+            context.db, clinic_id=clinic_id,
+            recipient_user_ids=clinic_members(context.db, clinic_id, ("clinic_admin",)),
+            actor_user_id=context.user.id, event_type="patient_import.completed",
+            title="Patient import completed",
+            body=f"Import finished: {job.processed_rows} rows processed, {job.error_count} rows need attention.",
+            resource_type="patient_import_job", resource_id=job.id, target_page="Imports",
+        )
     context.db.commit()
     return ImportBatchResult(job_id=job.id, status=job.status, total_rows=job.total_rows,
                              processed_rows=job.processed_rows, next_row=job.next_row,

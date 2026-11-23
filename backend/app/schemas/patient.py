@@ -5,7 +5,6 @@ from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator
 
 
 class PatientCreate(BaseModel):
-    external_patient_id: str | None = Field(default=None, max_length=100)
     first_name: str = Field(min_length=1, max_length=100)
     last_name: str = Field(min_length=1, max_length=100)
     date_of_birth: date | None = None
@@ -25,7 +24,6 @@ class PatientCreate(BaseModel):
 
 
 class PatientUpdate(BaseModel):
-    external_patient_id: str | None = Field(default=None, max_length=100)
     first_name: str | None = Field(default=None, min_length=1, max_length=100)
     last_name: str | None = Field(default=None, min_length=1, max_length=100)
     date_of_birth: date | None = None
@@ -49,7 +47,6 @@ class PatientRead(BaseModel):
 
     id: UUID
     clinic_id: UUID
-    external_patient_id: str | None
     first_name: str
     last_name: str
     date_of_birth: date | None

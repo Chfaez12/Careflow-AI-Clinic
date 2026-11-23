@@ -14,6 +14,10 @@ class ClinicRepository:
     def get(self, clinic_id: UUID) -> Clinic | None:
         return self.session.get(Clinic, clinic_id)
 
+    def get_for_update(self, clinic_id: UUID) -> Clinic | None:
+        """Lock the clinic row to serialize operations that need one row per tenant."""
+        return self.session.query(Clinic).filter_by(id=clinic_id).with_for_update().first()
+
     def slug_exists(self, slug: str) -> bool:
         return self.session.query(Clinic.id).filter(Clinic.slug == slug).first() is not None
 

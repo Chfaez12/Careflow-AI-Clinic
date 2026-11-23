@@ -31,9 +31,6 @@
 .platform-confirm-form>input{width:100%;height:38px;padding:0 10px;border:1px solid #e7d8d4;border-radius:8px;color:#465955;font-size:11px;outline-color:#c18170}
 @media(max-width:680px){.platform-detail-grid{grid-template-columns:1fr 1fr}.platform-detail-card{padding:16px}.platform-detail-card .table-wrap{overflow:auto}}
 
-.audit-filter-form{display:grid;grid-template-columns:1fr 1fr;gap:12px;align-items:end}
-.audit-filter-actions{display:flex;gap:7px;flex-wrap:wrap;grid-column:1/-1}
-.audit-pagination{display:flex;justify-content:flex-end;align-items:center;gap:10px;margin-top:14px;color:#87948e;font-size:10px}
 .patient-chart-card{width:min(100%,920px)}
 .patient-chart-toolbar{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:14px}
 .patient-chart-toolbar>div:first-child{display:flex;align-items:center;gap:10px;min-width:0}
@@ -66,4 +63,15 @@
 .staff-thread-panel{border-top:1px solid #edf1ef;margin-top:16px;padding-top:12px;display:grid;gap:8px}
 .staff-thread-heading{display:flex;justify-content:space-between;align-items:center;color:#52665d;font-size:9px}
 .staff-thread-heading span{color:#8ea096}
-@media(max-width:680px){.audit-filter-form,.patient-facts-grid,.patient-edit-form{grid-template-columns:1fr}.audit-filter-actions,.patient-edit-form>.field,.patient-edit-form>.modal-actions{grid-column:auto}.patient-chart-toolbar{align-items:flex-start;flex-direction:column}.care-team-assign-form,.no-show-controls{align-items:stretch;flex-direction:column}.no-show-controls .field{width:100%}.import-detail-grid{grid-template-columns:1fr 1fr}}
+@media(max-width:680px){.patient-facts-grid,.patient-edit-form{grid-template-columns:1fr}.patient-edit-form>.field,.patient-edit-form>.modal-actions{grid-column:auto}.patient-chart-toolbar{align-items:flex-start;flex-direction:column}.care-team-assign-form,.no-show-controls{align-items:stretch;flex-direction:column}.no-show-controls .field{width:100%}.import-detail-grid{grid-template-columns:1fr 1fr}}
+
+.patient-action-menu{position:relative;z-index:5}
+.patient-action-options{position:absolute;right:0;top:calc(100% + 6px);z-index:20;min-width:205px;padding:5px;border:1px solid #e7ede9;border-radius:10px;background:#fff;box-shadow:0 12px 28px #243b3018}
+.patient-action-options button{display:block;width:100%;padding:9px 10px;border:0;border-radius:7px;background:transparent;text-align:left;color:#52645c;font-size:10px}
+.patient-action-options button:hover{background:#f2f7f4;color:#2f6d5b}
+@media(max-width:680px){.welcome-row>.patient-action-menu,.page-intro>.patient-action-menu{align-self:flex-start}}
+
+/* Keep dashboard content stacked in one full-width column across roles. */
+.content-grid,.content-grid.admin-grid{grid-template-columns:minmax(0,1fr);}
+
+.global-search{position:relative;z-index:40}.global-search-results{position:absolute;top:calc(100% + 8px);right:0;width:100%;box-sizing:border-box;max-height:380px;overflow:auto;padding:6px;background:#fff;border:1px solid #e7eeea;border-radius:12px;box-shadow:0 16px 42px #203b3020}.global-search-results>button{width:100%;display:flex;align-items:center;gap:10px;padding:10px 9px;border:0;border-radius:8px;background:#fff;text-align:left;color:#53645d;cursor:pointer}.global-search-results>button:hover,.global-search-results>button:focus{background:#f4f8f5;outline:0}.global-search-results>button>span:nth-child(2){flex:1;min-width:0;display:grid;gap:3px}.global-search-results strong{font-size:11px;color:#3e544a;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.global-search-results small{font-size:9px;color:#8b9992}.global-search-result-icon{width:29px;height:29px;display:grid;place-items:center;border-radius:9px;background:#eef5f0;color:#5f9078}.global-search-hint{padding:14px 12px;color:#87958e;font-size:10px}.global-search .search-box{width:240px}@media(max-width:680px){.global-search .search-box{width:37px}.global-search:focus-within .search-box{width:min(67vw,260px);position:absolute;right:0;top:50%;transform:translateY(-50%);z-index:2;background:#fff;border:1px solid #e9eeec}.global-search:focus-within .search-box input,.global-search:focus-within .search-box kbd{display:block}.global-search-results{right:0;top:calc(100% + 12px);width:min(67vw,260px)}}

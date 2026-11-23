@@ -12,10 +12,13 @@ from app.api.doctor_portal import router as doctor_portal_router
 from app.api.patient_imports import router as patient_imports_router
 from app.api.patient_portal import router as patient_portal_router
 from app.api.nurse_portal import router as nurse_portal_router
+from app.api.notifications import platform_router as platform_notifications_router, router as notifications_router
 from app.api.patients import router as patients_router
 from app.api.platform_admin import router as platform_admin_router
+from app.api.platform_subscriptions import router as platform_subscriptions_router
 from app.api.receptionist_portal import router as receptionist_portal_router
 from app.api.scheduling import router as scheduling_router
+from app.api.subscriptions import router as subscriptions_router
 from app.core.config import settings
 
 app = FastAPI(title=settings.app_name)
@@ -40,8 +43,12 @@ app.include_router(care_team_router)
 app.include_router(patient_portal_router)
 app.include_router(patients_router)
 app.include_router(nurse_portal_router)
+app.include_router(notifications_router)
+app.include_router(platform_notifications_router)
 app.include_router(billing_portal_router)
 app.include_router(receptionist_portal_router)
 app.include_router(platform_admin_router)
+app.include_router(platform_subscriptions_router)
+app.include_router(subscriptions_router)
 
 

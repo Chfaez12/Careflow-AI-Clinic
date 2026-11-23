@@ -3,6 +3,8 @@ from datetime import datetime
 from typing import Annotated
 from uuid import UUID
 
+from typing import Literal
+
 from pydantic import BaseModel, ConfigDict, Field
 
 
@@ -15,7 +17,7 @@ class ClaimCreate(BaseModel):
     payer_name: str | None = Field(default=None, max_length=200)
     diagnosis_codes: list[Code] = Field(default_factory=list, max_length=20)
     procedure_codes: list[Code] = Field(default_factory=list, max_length=30)
-    amount: Decimal | None = Field(default=None, ge=0, max_digits=12, decimal_places=2)
+    amount: Decimal | None = Field(default=None, gt=0, max_digits=12, decimal_places=2)
 
 
 class ClaimUpdate(BaseModel):
@@ -23,7 +25,44 @@ class ClaimUpdate(BaseModel):
     rejection_reason: str | None = Field(default=None, max_length=5000)
     diagnosis_codes: list[Code] = Field(default_factory=list, max_length=20)
     procedure_codes: list[Code] = Field(default_factory=list, max_length=30)
-    amount: Decimal | None = Field(default=None, ge=0, max_digits=12, decimal_places=2)
+    amount: Decimal | None = Field(default=None, gt=0, max_digits=12, decimal_places=2)
+
+
+class ClaimSubmissionCreate(BaseModel):
+    payer_claim_id: str = Field(min_length=1, max_length=100)
+
+
+class ClaimRejectionCreate(BaseModel):
+    reason: str = Field(min_length=1, max_length=5000)
+
+
+class ClaimAdjudicationCreate(BaseModel):
+    payer_paid_amount: Decimal = Field(ge=0, max_digits=12, decimal_places=2)
+    patient_responsibility: Decimal = Field(ge=0, max_digits=12, decimal_places=2)
+    adjustment_amount: Decimal = Field(default=Decimal("0"), ge=0, max_digits=12, decimal_places=2)
+    denial_reason: str | None = Field(default=None, max_length=5000)
+
+
+class ClaimPaymentCreate(BaseModel):
+    amount: Decimal = Field(gt=0, max_digits=12, decimal_places=2)
+    payment_method: Literal["cash", "card", "bank_transfer", "mobile_wallet", "other"]
+    reference: str | None = Field(default=None, max_length=200)
+    notes: str | None = Field(default=None, max_length=2000)
+    received_at: datetime | None = None
+
+
+class ClaimPaymentRead(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: UUID
+    claim_id: UUID
+    received_by_staff_id: UUID | None
+    amount: Decimal
+    payment_method: str
+    reference: str | None
+    notes: str | None
+    received_at: datetime
+    created_at: datetime
 
 
 class ClaimRead(BaseModel):
@@ -39,13 +78,25 @@ class ClaimRead(BaseModel):
     diagnosis_codes: list
     procedure_codes: list
     amount: Decimal | None
+    payer_paid_amount: Decimal = Decimal("0")
+    patient_responsibility: Decimal = Decimal("0")
+    adjustment_amount: Decimal = Decimal("0")
+    denial_reason: str | None = None
     rejection_reason: str | None
     submitted_at: datetime | None
+    adjudicated_at: datetime | None = None
     created_at: datetime
 
 
 class ClaimListItem(ClaimRead):
     patient_name: str
+
+
+class ClaimDetailRead(ClaimRead):
+    patient_name: str
+    patient_paid_amount: Decimal = Decimal("0")
+    patient_balance: Decimal = Decimal("0")
+    payments: list[ClaimPaymentRead] = Field(default_factory=list)
 
 
 class ClaimList(BaseModel):

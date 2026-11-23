@@ -6,16 +6,16 @@ import { request } from '../../lib/api';
 
 export function VisitTools({role,data,clinicId,notify,reload}) {
   const [visitId,setVisitId]=useState(null),visits=data?.active_visits||[];
-  if(visitId)return role==='doctor'?<DoctorVisitWorkspace visitId={visitId} clinicId={clinicId} onBack={()=>setVisitId(null)} notify={notify}/>:<VitalsWorkspace visit={visits.find(v=>v.id===visitId)} clinicId={clinicId} onBack={()=>setVisitId(null)} notify={notify}/>;
+  if(visitId)return role==='doctor'?<DoctorVisitWorkspace visitId={visitId} clinicId={clinicId} onBack={()=>setVisitId(null)} onCompleted={reload} notify={notify}/>:<VitalsWorkspace visit={visits.find(v=>v.id===visitId)} clinicId={clinicId} onBack={()=>setVisitId(null)} notify={notify}/>;
   return <><HeaderIntro eyebrow="CARE DELIVERY" title={role==='doctor'?'Visit workspace':'Vitals'} description="Clinical workflows stay clear, connected, and ready for care."/><Panel title={role==='doctor'?'Active visits':'Active patient visits'} subtitle={role==='doctor'?'Choose a visit to open its chart and documentation.':'Choose an active visit to record observations.'}><div className="table-wrap"><table><thead><tr><th>PATIENT</th><th>VISIT</th><th>STATUS</th><th>STARTED</th><th/></tr></thead><tbody>{visits.map(v=><tr key={v.id}><td><strong>{v.patient_name||`Patient ${v.patient_id?.slice(0,8)||''}`}</strong></td><td className="mono-id">{v.id}</td><td><StatusBadge value={v.status}/></td><td>{timeLabel(v.started_at)}</td><td><button className="button button-primary compact" onClick={()=>setVisitId(v.id)}>{role==='doctor'?'Open visit':'Record vitals'}</button></td></tr>)}</tbody></table>{!visits.length&&<EmptyInline text={role==='doctor'?'No active visits are assigned to you yet.':'No active visits are available to your care team.'}/>}</div></Panel></>;
 }
 
-export function DoctorVisitWorkspace({visitId,clinicId,onBack,notify}) {
+export function DoctorVisitWorkspace({visitId,clinicId,onBack,onCompleted,notify}) {
   const [data,setData]=useState(null),[error,setError]=useState(''),[consent,setConsent]=useState(false),[note,setNote]=useState(''),[busy,setBusy]=useState(false),[complaint,setComplaint]=useState(''),[notes,setNotes]=useState([]),[suggestions,setSuggestions]=useState([]);
   const base=`/auth/clinics/${clinicId}/doctor`;
   const load=useCallback(async()=>{try{const [visit,visitNotes,aiSuggestions]=await Promise.all([request(`${base}/visits/${visitId}`),request(`${base}/visits/${visitId}/notes`),request(`${base}/visits/${visitId}/ai-suggestions`)]);setData(visit);setNotes(visitNotes);setSuggestions(aiSuggestions);setComplaint(visit.visit?.chief_complaint||'');setError('')}catch(ex){setError(ex.message)}},[base,visitId]);
   useEffect(()=>{load()},[load]);
-  const act=async(path,method='POST',body)=>{setBusy(true);setError('');try{await request(`${base}/${path}`,{method,body});await load();notify('Visit updated')}catch(ex){setError(typeof ex.message==='string'?ex.message:JSON.stringify(ex.message))}finally{setBusy(false)}};
+  const act=async(path,method='POST',body)=>{setBusy(true);setError('');try{await request(`${base}/${path}`,{method,body});if(path===`visits/${visitId}/complete`){notify('Visit completed');onCompleted?.();return}await load();notify('Visit updated')}catch(ex){setError(typeof ex.message==='string'?ex.message:JSON.stringify(ex.message))}finally{setBusy(false)}};
   if(!data)return <div className="page-loading"><span className="spinner dark"/>{error||'Opening visit…'}</div>;
   const p=data.patient||{},v=data.visit,hasSigned=notes.some(item=>item.status==='signed');
   return <><button className="back-link" onClick={onBack}>← Back to visits</button><HeaderIntro eyebrow="DOCTOR VISIT" title={`${p.first_name||''} ${p.last_name||''}`} description={`Visit ${visitId.slice(0,8)} · ${pretty(v.status)} · Started ${timeLabel(v.started_at)}`} action={<StatusBadge value={v.status}/>}/>{error&&<div className="form-message visit-error">{error}</div>}

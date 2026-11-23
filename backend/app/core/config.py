@@ -25,6 +25,12 @@ class Settings(BaseSettings):
 
     supabase_jwks_url: str | None = None
 
+    stripe_secret_key: SecretStr | None = None
+    stripe_webhook_secret: SecretStr | None = None
+    stripe_publishable_key: str | None = None
+    stripe_price_monthly_id: str | None = None
+    stripe_price_yearly_id: str | None = None
+
     frontend_url: str = "http://localhost:3000"
     cors_origins: str = "http://localhost:3000"
 

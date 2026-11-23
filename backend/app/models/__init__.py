@@ -1,5 +1,7 @@
 from app.models.base import Base
 from app.models.clinic import Clinic
+from app.models.clinic_subscription import ClinicSubscription
+from app.models.stripe_webhook_event import StripeWebhookEvent
 from app.models.staff_member import StaffMember
 from app.models.patient import Patient
 from app.models.audit_event import AuditEvent
@@ -12,6 +14,8 @@ from app.models.visit import Visit
 from app.models.clinical_note import ClinicalNote
 from app.models.order import Order
 from app.models.claim import Claim
+from app.models.claim_payment import ClaimPayment
+from app.models.notification import Notification
 from app.models.ai_suggestion import AISuggestion
 from app.models.outbox_event import OutboxEvent
 # Register Supabase's Auth table stub before the public profile foreign key.
@@ -25,9 +29,8 @@ from app.models.clinic_room import ClinicRoom
 from app.models.doctor_availability import DoctorAvailability
 from app.models.patient_import_job import PatientImportJob
 from app.models.patient_import_error import PatientImportError
-from app.models.waitlist_entry import WaitlistEntry
 
-__all__ = ["Base", "Clinic", "StaffMember", "Patient", "AuditEvent", "Appointment",
+__all__ = ["Base", "Clinic", "ClinicSubscription", "StripeWebhookEvent", "StaffMember", "Patient", "AuditEvent", "Appointment",
 "CareTeamAssignment", "Allergy", "Medication", "Message", "Visit", "ClinicalNote",
-"Order", "Claim", "AISuggestion", "OutboxEvent", "UserProfile", "ClinicMembership", "PatientVital", "MedicalCondition",
-"ClinicBusinessHour", "ClinicRoom", "DoctorAvailability", "PatientImportJob", "PatientImportError", "WaitlistEntry"]
+"Order", "Claim", "ClaimPayment", "Notification", "AISuggestion", "OutboxEvent", "UserProfile", "ClinicMembership", "PatientVital", "MedicalCondition",
+"ClinicBusinessHour", "ClinicRoom", "DoctorAvailability", "PatientImportJob", "PatientImportError"]

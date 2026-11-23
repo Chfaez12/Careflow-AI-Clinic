@@ -1,4 +1,4 @@
-"""Clinic-admin management of staff-to-patient care-team assignments."""
+"""Reception management of staff-to-patient care-team assignments."""
 
 from uuid import UUID
 
@@ -23,7 +23,7 @@ router = APIRouter(prefix="/auth/clinics/{clinic_id}/care-team/assignments", tag
 async def list_staff_assignments(
     clinic_id: UUID,
     patient_id: UUID | None = None,
-    context: AuthContext = Depends(require_clinic_role("clinic_admin")),
+    context: AuthContext = Depends(require_clinic_role("receptionist")),
 ):
     if patient_id is not None and PatientRepository(context.db).get_in_clinic(clinic_id, patient_id) is None:
         raise HTTPException(status_code=404, detail="Patient not found in this clinic.")
@@ -47,7 +47,7 @@ async def list_staff_assignments(
 async def assign_staff_to_patient(
     clinic_id: UUID,
     body: CareTeamAssignmentCreate,
-    context: AuthContext = Depends(require_clinic_role("clinic_admin")),
+    context: AuthContext = Depends(require_clinic_role("receptionist")),
 ):
     patient = PatientRepository(context.db).get_in_clinic(clinic_id, body.patient_id)
     if patient is None:
@@ -88,7 +88,7 @@ async def assign_staff_to_patient(
             action="patient.care_team.assigned",
             resource_type="care_team_assignment",
             resource_id=str(assignment.id),
-            details={"source": "clinic_access", "staff_member_id": str(staff.id)},
+            details={"source": "receptionist_portal", "staff_member_id": str(staff.id)},
         )
         context.db.commit()
     except IntegrityError as exc:
@@ -108,7 +108,7 @@ async def assign_staff_to_patient(
 async def remove_staff_assignment(
     clinic_id: UUID,
     assignment_id: UUID,
-    context: AuthContext = Depends(require_clinic_role("clinic_admin")),
+    context: AuthContext = Depends(require_clinic_role("receptionist")),
 ):
     assignments = CareTeamRepository(context.db)
     assignment = assignments.get(clinic_id, assignment_id)
@@ -121,7 +121,7 @@ async def remove_staff_assignment(
         action="patient.care_team.unassigned",
         resource_type="care_team_assignment",
         resource_id=str(assignment.id),
-        details={"source": "clinic_access", "staff_member_id": str(assignment.staff_member_id)},
+        details={"source": "receptionist_portal", "staff_member_id": str(assignment.staff_member_id)},
     )
     assignments.delete(assignment)
     context.db.commit()

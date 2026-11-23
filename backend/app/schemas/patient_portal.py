@@ -83,6 +83,8 @@ class PortalMessageRead(BaseModel):
 
     id: UUID
     patient_id: UUID | None
+    patient_name: str | None = None
+    sender_name: str | None = None
     direction: str
     channel: str
     body: str
@@ -114,6 +116,7 @@ class InternalMessageRead(BaseModel):
     sender_staff_id: UUID | None
     assigned_staff_id: UUID | None
     recipient_staff_id: UUID | None = None
+    sender_name: str | None = None
     body: str
     created_at: datetime
 

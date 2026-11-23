@@ -8,7 +8,7 @@ class ReceptionAppointmentCreate(BaseModel):
     patient_id: UUID
     starts_at: datetime
     ends_at: datetime
-    assigned_staff_id: UUID | None = None
+    assigned_staff_id: UUID
     room_id: UUID | None = None
     reason: str | None = Field(default=None, max_length=2000)
 

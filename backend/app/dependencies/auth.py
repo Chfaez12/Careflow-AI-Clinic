@@ -11,6 +11,7 @@ from app.models.user import UserProfile
 from app.repositories.clinics import ClinicRepository
 from app.repositories.memberships import MembershipRepository
 from app.repositories.users import UserRepository
+from app.repositories.subscriptions import SubscriptionRepository
 from app.services.auth_service import get_supabase_user
 
 
@@ -72,7 +73,7 @@ def require_platform_admin(context: AuthContext = Depends(get_current_context)) 
     return context
 
 
-def require_clinic_role(*roles: str):
+def require_clinic_role(*roles: str, subscription_required: bool = True):
     async def dependency(
         clinic_id: UUID,
         context: AuthContext = Depends(get_current_context),
@@ -93,6 +94,16 @@ def require_clinic_role(*roles: str):
         )
         if membership is None or membership.role not in roles:
             raise HTTPException(status_code=403, detail="You do not have access to this clinic action.")
+        if subscription_required:
+            subscription = SubscriptionRepository(context.db).get_for_clinic(clinic_id)
+            if subscription is None or subscription.status not in {"active", "trialing"}:
+                raise HTTPException(
+                    status_code=402,
+                    detail={
+                        "code": "subscription_required",
+                        "message": "An active clinic subscription is required to use this workspace.",
+                    },
+                )
         return context
 
     return dependency

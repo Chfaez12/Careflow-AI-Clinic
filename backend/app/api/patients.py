@@ -91,9 +91,6 @@ async def create_patient(
     repository = PatientRepository(context.db)
     role = _member_role(clinic_id, context)
     values = body.model_dump()
-    external_id = values.get("external_patient_id")
-    if external_id and repository.external_id_exists(clinic_id, external_id):
-        raise HTTPException(status_code=409, detail="This external patient ID is already used in this clinic.")
 
     patient = Patient(clinic_id=clinic_id, **values)
     repository.add(patient)
@@ -155,13 +152,6 @@ async def update_patient(
     values = body.model_dump(exclude_unset=True)
     if not values:
         raise HTTPException(status_code=422, detail="Provide at least one patient field to update.")
-    external_id = values.get("external_patient_id")
-    if external_id and repository.external_id_exists(
-        clinic_id,
-        external_id,
-        exclude_patient_id=patient.id,
-    ):
-        raise HTTPException(status_code=409, detail="This external patient ID is already used in this clinic.")
 
     for key, value in values.items():
         setattr(patient, key, value)
