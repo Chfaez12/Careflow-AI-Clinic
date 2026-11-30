@@ -69,7 +69,7 @@ class DoctorPortalRepository:
             Patient.clinic_id == clinic_id,
         ).order_by(Appointment.starts_at.asc()).all()
 
-    def list_appointments_by_view(self, clinic_id: UUID, staff_id: UUID, view: str, now: datetime):
+    def list_appointments_by_view(self, clinic_id: UUID, staff_id: UUID, view: str, now: datetime, *, limit: int = 50, offset: int = 0):
         query = self.session.query(Appointment, Patient).join(
             Patient, Patient.id == Appointment.patient_id
         ).filter(
@@ -86,7 +86,7 @@ class DoctorPortalRepository:
             query = query.filter(Appointment.status == "completed")
         elif view == "previous":
             query = query.filter(Appointment.starts_at < now)
-        return query.order_by(Appointment.starts_at.desc()).limit(200).all()
+        return query.order_by(Appointment.starts_at.desc()).offset(offset).limit(limit).all()
 
     def list_visits(self, clinic_id: UUID, staff_id: UUID, patient_ids: list[UUID] | None = None):
         query = self.session.query(Visit, Patient).join(Patient, Patient.id == Visit.patient_id).filter(

@@ -25,6 +25,11 @@ class Settings(BaseSettings):
 
     supabase_jwks_url: str | None = None
 
+    livekit_url: str | None = None
+    livekit_api_key: str | None = None
+    livekit_api_secret: SecretStr | None = None
+    livekit_agent_deployment: str | None = None
+
     stripe_secret_key: SecretStr | None = None
     stripe_webhook_secret: SecretStr | None = None
     stripe_publishable_key: str | None = None

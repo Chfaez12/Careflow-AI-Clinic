@@ -25,6 +25,16 @@ class LoginRequest(BaseModel):
     password: str = Field(min_length=1, max_length=72)
 
 
+class MfaVerifyRequest(BaseModel):
+    factor_id: str = Field(min_length=1, max_length=80)
+    challenge_id: str = Field(min_length=1, max_length=80)
+    code: str = Field(pattern=r"^\d{6}$")
+
+
+class MfaDisableRequest(BaseModel):
+    code: str = Field(pattern=r"^\d{6}$")
+
+
 class SessionExchangeRequest(BaseModel):
     access_token: str = Field(min_length=20)
     refresh_token: str = Field(min_length=8)
@@ -57,3 +67,6 @@ class AuthResult(BaseModel):
     user: dict[str, Any] | None = None
     profile: dict[str, Any] | None = None
     memberships: list[dict[str, Any]] | None = None
+    mfa_required: bool | None = None
+    factor_id: str | None = None
+    challenge_id: str | None = None

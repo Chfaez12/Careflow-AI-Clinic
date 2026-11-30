@@ -3,12 +3,13 @@
 from datetime import datetime
 from uuid import UUID
 
-from sqlalchemy import or_
+from sqlalchemy import exists, or_
 from sqlalchemy.orm import Session
 
 from app.models.appointment import Appointment
 from app.models.patient import Patient
 from app.models.staff_member import StaffMember
+from app.models.visit import Visit
 
 
 class AppointmentRepository:
@@ -23,6 +24,8 @@ class AppointmentRepository:
         *,
         status: str | None = None,
         patient_ids: list[UUID] | None = None,
+        limit: int | None = None,
+        offset: int = 0,
     ) -> list[tuple[Appointment, Patient]]:
         query = self.session.query(Appointment, Patient).join(
             Patient, Patient.id == Appointment.patient_id
@@ -38,7 +41,35 @@ class AppointmentRepository:
             if not patient_ids:
                 return []
             query = query.filter(Appointment.patient_id.in_(patient_ids))
-        return query.order_by(Appointment.starts_at.asc()).all()
+        query = query.order_by(Appointment.starts_at.asc())
+        if limit is not None:
+            query = query.offset(offset).limit(limit)
+        return query.all()
+
+    def list_for_clinic_view(
+        self,
+        clinic_id: UUID,
+        view: str,
+        *,
+        now: datetime,
+        status: str | None = None,
+        limit: int = 50,
+        offset: int = 0,
+    ) -> list[tuple[Appointment, Patient]]:
+        query = self.session.query(Appointment, Patient).join(
+            Patient, Patient.id == Appointment.patient_id
+        ).filter(
+            Appointment.clinic_id == clinic_id,
+            Patient.clinic_id == clinic_id,
+        )
+        if view == "upcoming":
+            query = query.filter(Appointment.starts_at >= now)
+        elif view == "past":
+            query = query.filter(Appointment.starts_at < now)
+        if status:
+            query = query.filter(Appointment.status == status)
+        ordering = Appointment.starts_at.asc() if view == "upcoming" else Appointment.starts_at.desc()
+        return query.order_by(ordering).offset(offset).limit(limit).all()
 
     def count_no_shows_for_patient(self, clinic_id: UUID, patient_id: UUID, *, before: datetime) -> int:
         return self.session.query(Appointment.id).filter(
@@ -47,6 +78,17 @@ class AppointmentRepository:
             Appointment.status == "no_show",
             Appointment.starts_at < before,
         ).count()
+
+    def list_due_for_no_show(self, *, started_before: datetime, limit: int = 200) -> list[Appointment]:
+        has_visit = exists().where(
+            Visit.clinic_id == Appointment.clinic_id,
+            Visit.appointment_id == Appointment.id,
+        )
+        return self.session.query(Appointment).filter(
+            Appointment.status.in_(("scheduled", "booked", "confirmed", "requested")),
+            Appointment.starts_at <= started_before,
+            ~has_visit,
+        ).order_by(Appointment.starts_at.asc()).with_for_update(skip_locked=True).limit(limit).all()
 
     def get(self, clinic_id: UUID, appointment_id: UUID) -> Appointment | None:
         return self.session.query(Appointment).filter_by(

@@ -1,12 +1,19 @@
 "use client";
 
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Button, EmptyInline, Field, HeaderIntro, Icon, Panel, SearchTools, StatusBadge, dateLabel, initials, pretty, timeLabel } from '../shared/ui';
 import { request } from '../../lib/api';
 import { AddPatientMenu } from './PatientActions';
 
+const PATIENT_PAGE_SIZE=50;
+
 export function PatientPage({ role, data, search, setSearch, setModal, clinicId, reload, notify }) {
-  const patients = Array.isArray(data) ? data : data?.items || [];
+  const [pageData,setPageData]=useState(data);
+  const [pageOffset,setPageOffset]=useState(0);
+  const [pageBusy,setPageBusy]=useState(false);
+  const searchTimer=useRef(null);
+  const patients = Array.isArray(pageData) ? pageData : pageData?.items || [];
+  const hasMore=Boolean(!Array.isArray(pageData)&&pageData?.has_more);
   const canCreate = ['clinic_admin', 'receptionist'].includes(role);
   const isClinicAdmin = role === 'clinic_admin';
   const isReceptionist = role === 'receptionist';
@@ -22,6 +29,20 @@ export function PatientPage({ role, data, search, setSearch, setModal, clinicId,
   const [staffId, setStaffId] = useState('');
   const [timelineOffset, setTimelineOffset] = useState(0);
   const [timelineBusy, setTimelineBusy] = useState(false);
+
+  useEffect(()=>{setPageData(data);setPageOffset(0)},[data]);
+  useEffect(()=>()=>window.clearTimeout(searchTimer.current),[]);
+  const loadPatientPage=async(nextOffset=0,nextSearch=search)=>{
+    setPageBusy(true);
+    try{
+      const endpoint=role==='doctor'?'doctor/patients':'patients';
+      const params=new URLSearchParams({limit:String(PATIENT_PAGE_SIZE),offset:String(nextOffset)});
+      if(nextSearch?.trim())params.set('search',nextSearch.trim());
+      const result=await request(`/auth/clinics/${clinicId}/${endpoint}?${params}`);
+      setPageData(result);setPageOffset(nextOffset);
+    }catch(error){notify(error.message)}finally{setPageBusy(false)}
+  };
+  const changeSearch=value=>{setSearch(value);setPageOffset(0);window.clearTimeout(searchTimer.current);searchTimer.current=window.setTimeout(()=>loadPatientPage(0,value),220)};
 
   const openChart = async (patientId) => {
     setChart({ patient: null, timeline: [], assignments: [] });
@@ -143,11 +164,12 @@ export function PatientPage({ role, data, search, setSearch, setModal, clinicId,
 
   return <>
     <HeaderIntro eyebrow="PEOPLE FIRST" title={role === 'doctor' || role === 'nurse' ? 'The people in your care.' : 'Patients'} description="Every patient record, thoughtfully organized and easy to reach." action={canCreate && (isClinicAdmin?<AddPatientMenu setModal={setModal}/>:<Button icon="plus" onClick={() => setModal({ type: 'patient' })}>Add patient</Button>)} />
-      <Panel title="Patient directory" subtitle={`${patients.length} records in your view`} action={<SearchTools value={search} onChange={setSearch} />}>
+      <Panel title="Patient directory" subtitle={`${patients.length?`${pageOffset+1}–${pageOffset+patients.length}`:'0'} patients${hasMore?' · more available':''}`} action={<SearchTools value={search} onChange={changeSearch} />}>
       {patients.length ? <div className="table-wrap"><table><thead><tr><th>PATIENT</th><th>DATE OF BIRTH</th><th>CONTACT</th><th>ADDED</th><th /></tr></thead><tbody>
         {patients.map((patient, index) => <tr key={patient.id}><td><div className="patient-cell"><div className={`avatar avatar-${index % 4}`}>{initials(`${patient.first_name} ${patient.last_name}`)}</div><span><strong>{patient.first_name} {patient.last_name}</strong><small>{patient.email || 'Patient record'}</small></span></div></td><td>{dateLabel(patient.date_of_birth)}</td><td>{patient.phone || '—'}</td><td>{dateLabel(patient.created_at)}</td><td><button className="button button-quiet compact" onClick={() => openChart(patient.id)}>View chart</button></td></tr>)}
       </tbody></table></div> : <div className="empty-state"><span>✳</span><h3>No patient records yet</h3><p>{canCreate ? 'Add your first patient or import existing records to get started.' : 'Patients will appear here when they are assigned to your care team.'}</p>{canCreate && <Button icon="plus" onClick={() => setModal({ type: 'patient' })}>Add patient</Button>}</div>}
-    </Panel>
+      {(hasMore||pageOffset>0)&&<div className="table-actions"><Button quiet disabled={pageOffset===0||pageBusy} onClick={()=>loadPatientPage(Math.max(0,pageOffset-PATIENT_PAGE_SIZE))}>Previous</Button><span className="form-helper">Showing {patients.length?pageOffset+1:0}–{pageOffset+patients.length}</span><Button quiet disabled={!hasMore||pageBusy} onClick={()=>loadPatientPage(pageOffset+PATIENT_PAGE_SIZE)}>Next</Button></div>}
+      </Panel>
 
     {chart && <div className="modal-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget && !saving) setChart(null); }}>
       <section className="modal-card patient-chart-card" role="dialog" aria-modal="true" aria-labelledby="patient-chart-title">

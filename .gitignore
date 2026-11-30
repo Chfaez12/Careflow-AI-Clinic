@@ -10,3 +10,5 @@ certs/
 **/*.py[cod]
 **/node_modules/
 **/.next/
+**/*.egg-info/
+tmp/

@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   Button,
   EmptyInline,
@@ -14,8 +14,12 @@ import {
 } from '../shared/ui';
 import { request } from '../../lib/api';
 
+const PAGE_SIZE=50;
+
 export function PlatformPage({ page, data, setSearch, search, notify, reload }) {
-  const items = Array.isArray(data) ? data : [];
+  const [items,setItems]=useState(Array.isArray(data)?data.slice(0,PAGE_SIZE):[]);
+  const [offset,setOffset]=useState(0),[hasMore,setHasMore]=useState(Array.isArray(data)&&data.length>PAGE_SIZE),[listBusy,setListBusy]=useState(false);
+  const searchTimer=useRef(null);
   const [detail, setDetail] = useState(null);
   const [detailBusy, setDetailBusy] = useState(false);
   const [detailError, setDetailError] = useState('');
@@ -24,6 +28,18 @@ export function PlatformPage({ page, data, setSearch, search, notify, reload }) 
   const [actionBusy, setActionBusy] = useState(false);
   const [actionError, setActionError] = useState('');
   const isClinics = page === 'Clinics';
+  useEffect(()=>{const rows=Array.isArray(data)?data:[];setItems(rows.slice(0,PAGE_SIZE));setOffset(0);setHasMore(rows.length>PAGE_SIZE)},[data]);
+  useEffect(()=>()=>window.clearTimeout(searchTimer.current),[]);
+  const loadPage=async(nextOffset=0,term=search)=>{
+    setListBusy(true);
+    try{
+      const params=new URLSearchParams({limit:String(PAGE_SIZE+1),offset:String(nextOffset)});
+      if(term?.trim())params.set('search',term.trim());
+      const result=await request(`/auth/platform/${isClinics?'clinics':'users'}?${params}`);
+      const rows=Array.isArray(result)?result:[];setItems(rows.slice(0,PAGE_SIZE));setHasMore(rows.length>PAGE_SIZE);setOffset(nextOffset);
+    }catch(error){notify(error.message)}finally{setListBusy(false)}
+  };
+  const changeSearch=value=>{setSearch(value);setOffset(0);window.clearTimeout(searchTimer.current);searchTimer.current=window.setTimeout(()=>loadPage(0,value),220)};
 
   const closeDetail = () => {
     if (detailBusy || actionBusy) return;
@@ -102,8 +118,8 @@ export function PlatformPage({ page, data, setSearch, search, notify, reload }) 
       />
       <Panel
         title={page}
-        subtitle={`${items.length} records`}
-        action={<SearchTools value={search} onChange={setSearch} placeholder={`Search ${page.toLowerCase()}`} />}
+        subtitle={`${items.length?offset+1:0}–${offset+items.length} records${hasMore?' · more available':''}`}
+        action={<SearchTools value={search} onChange={changeSearch} placeholder={`Search ${page.toLowerCase()}`} />}
       >
         <div className="table-wrap">
           <table>
@@ -131,8 +147,9 @@ export function PlatformPage({ page, data, setSearch, search, notify, reload }) 
               ))}
             </tbody>
           </table>
-          {!items.length && <EmptyInline text={`No ${page.toLowerCase()} found.`} />}
+          {!items.length && <EmptyInline text={listBusy?`Loading ${page.toLowerCase()}…`:`No ${page.toLowerCase()} found.`} />}
         </div>
+        {(hasMore||offset>0)&&<div className="table-actions"><Button quiet disabled={offset===0||listBusy} onClick={()=>loadPage(Math.max(0,offset-PAGE_SIZE))}>Previous</Button><span className="form-helper">Showing {items.length?offset+1:0}–{offset+items.length}</span><Button quiet disabled={!hasMore||listBusy} onClick={()=>loadPage(offset+PAGE_SIZE)}>Next</Button></div>}
       </Panel>
 
       {detail && (

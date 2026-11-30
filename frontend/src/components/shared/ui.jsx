@@ -19,6 +19,8 @@ const iconPaths = {
   plus:<><path d="M12 5v14M5 12h14"/></>,
   arrow:<><path d="M7 17 17 7M7 7h10v10"/></>,
   bell:<><path d="M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9M10 21h4"/></>,
+  check:<><path d="m5 12 4 4L19 6"/></>,
+  trash:<><path d="M3 6h18M8 6V4h8v2m3 0-.8 14H5.8L5 6m4 4v6m6-6v6"/></>,
   close:<><path d="m18 6-12 12M6 6l12 12"/></>,
   logout:<><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4M16 17l5-5-5-5M21 12H9"/></>,
   chevron:<path d="m9 18 6-6-6-6"/>,
@@ -31,7 +33,7 @@ export const pretty = value => String(value||'').replaceAll('_',' ').replace(/\b
 export function HeaderIntro({eyebrow,title,description,action}){return <div className="page-intro"><div><div className="eyebrow muted-eyebrow">{eyebrow}</div><h1>{title}</h1><p>{description}</p></div>{action}</div>}
 export function Button({children,onClick,quiet=false,icon,disabled=false,type='button'}){return <button type={type} disabled={disabled} className={`button ${quiet?'button-quiet':'button-primary'}`} onClick={onClick}>{icon&&<Icon name={icon} size={17} />}{children}</button>}
 export function Panel({title,subtitle,action,children,className=''}){return <section className={`panel ${className}`}><div className="panel-heading"><div><h3>{title}</h3>{subtitle&&<p>{subtitle}</p>}</div>{action}</div>{children}</section>}
-export function StatusBadge({value}){const v=String(value||'unknown').toLowerCase().replaceAll(' ','_');return <span className={`status-badge status-${v}`}>{pretty(value||'Unknown')}</span>}
+export function StatusBadge({value}){const v=String(value||'unknown').toLowerCase().replaceAll(' ','_');const label=v==='no_show'?'Not attended':pretty(value||'Unknown');return <span className={`status-badge status-${v}`}>{label}</span>}
 export function Metric({label,value,change,icon,tone='mint'}){return <div className="metric-card"><div className={`metric-icon ${tone}`}><Icon name={icon}/></div><div className="metric-label">{label}</div><div className="metric-bottom"><strong>{value??'—'}</strong>{change&&<span>{change}</span>}</div></div>}
 export function EmptyInline({text}){return <div className="empty-inline"><span>✳</span>{text}</div>}
 export function EmptyState({title,description}){return <div className="page-error"><div className="error-symbol">✳</div><h2>{title}</h2><p>{description}</p></div>}

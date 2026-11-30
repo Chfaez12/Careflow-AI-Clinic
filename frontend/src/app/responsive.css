@@ -128,6 +128,104 @@ body {
   font-weight: 700;
 }
 
+.notification-menu-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex: none;
+}
+
+.notification-menu-actions > button:last-child {
+  color: #a65e57;
+}
+
+.notification-menu-actions .notification-action {
+  width: 30px;
+  height: 30px;
+  display: grid;
+  place-items: center;
+  border: 1px solid #e9efec;
+  border-radius: 8px;
+  background: #fff;
+  cursor: pointer;
+}
+
+.notification-menu-actions .notification-action:hover {
+  background: #f2f7f4;
+}
+
+.notification-menu-actions .notification-action.clear:hover {
+  background: #fbf2f0;
+}
+
+.portal-voice-assistant{display:grid;gap:12px}
+.portal-voice-assistant .voice-transcript{max-height:56vh;min-height:240px}
+.voice-safety-note{padding:10px 12px;border:1px solid #efe6d5;border-radius:9px;background:#fcfaf5;color:#806b4b;font-size:10px;line-height:1.6}
+.voice-consent{display:flex;align-items:flex-start;gap:8px;color:#718078;font-size:10px;line-height:1.5}
+.voice-consent input{margin:2px 0 0;accent-color:#397768;flex:none}
+.voice-session-status{display:flex;align-items:center;gap:9px;min-height:38px;padding:10px 12px;border:1px solid #edf1ef;border-radius:10px;background:#fbfcfb;color:#64766e;font-size:12px}
+.voice-session-status>span{width:9px;height:9px;border-radius:50%;background:#aab6b0;flex:none}
+.voice-session-status>.voice-live-indicator{background:#2c9b72;box-shadow:0 0 0 4px #e5f4ed}
+.voice-session-controls{display:flex;gap:8px;flex-wrap:wrap}
+.voice-audio-output{display:none}
+.voice-transcript{display:grid;gap:9px;max-height:270px;min-height:78px;overflow-y:auto;overscroll-behavior:contain;padding:10px;border:1px solid #edf1ef;border-radius:10px;background:#fbfcfb}
+.voice-transcript>.subtle-text{margin:0;font-size:10px}
+.voice-turn{max-width:min(88%,620px);padding:10px 12px;border:1px solid #e9efeb;border-radius:4px 12px 12px 12px;background:#f1f6f2}
+.voice-turn.you{justify-self:end;background:#eaf3ef;border-radius:12px 4px 12px 12px}
+.voice-turn strong{font-size:10px;color:#527268}
+.voice-turn p{margin:5px 0 0;color:#53635d;font-size:11px;line-height:1.6;white-space:pre-wrap}
+.voice-stream-cursor{display:inline-block;width:6px;height:1em;margin-left:3px;vertical-align:text-bottom;border-radius:2px;background:#397768;animation:voice-cursor-blink 1s steps(2,start) infinite}
+@keyframes voice-cursor-blink{to{visibility:hidden}}
+.voice-turn .button{margin-top:8px}
+.voice-composer{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.voice-composer input{flex:1 1 220px;min-width:0;height:38px;border:1px solid #e5ece8;border-radius:9px;padding:0 11px;background:#fff;color:#465852;font-size:11px;outline:none}
+.voice-composer input:focus{border-color:#9bc6b2;box-shadow:0 0 0 3px #e7f3ec}
+.voice-stop{justify-self:start;border:0;background:transparent;color:#a65e57;font-size:10px;font-weight:700;padding:0}
+
+/* Keep the voice assistant within the workspace viewport; scroll only its chat. */
+.page-content:has(.portal-voice-assistant){
+  height:calc(100vh - 73px);
+  height:calc(100dvh - 73px);
+  min-height:0;
+  overflow:hidden;
+  display:flex;
+  flex-direction:column;
+  padding:18px 42px 14px;
+}
+.page-content:has(.portal-voice-assistant)>.page-intro{flex:0 0 auto;margin-bottom:12px}
+.page-content:has(.portal-voice-assistant)>.panel:has(.portal-voice-assistant){
+  display:flex;
+  flex:1 1 0;
+  flex-direction:column;
+  min-height:0;
+  overflow:hidden;
+  margin:0;
+}
+.page-content:has(.portal-voice-assistant)>.panel:has(.portal-voice-assistant)>.panel-heading{flex:0 0 auto}
+.page-content:has(.portal-voice-assistant) .portal-voice-assistant{
+  flex:1 1 0;
+  grid-template-rows:auto minmax(0,1fr) auto auto;
+  min-height:0;
+}
+.page-content:has(.portal-voice-assistant) .voice-transcript{
+  height:auto;
+  min-height:0;
+  max-height:none;
+}
+
+@media(max-width:900px){
+  .page-content:has(.portal-voice-assistant){height:calc(100vh - 65px);height:calc(100dvh - 65px);padding:16px 22px 12px}
+}
+@media(max-width:680px){
+  .page-content:has(.portal-voice-assistant){height:calc(100vh - 65px);height:calc(100dvh - 65px);padding:12px 12px 9px}
+  .page-content:has(.portal-voice-assistant)>.page-intro{gap:2px;margin-bottom:8px}
+  .page-content:has(.portal-voice-assistant)>.page-intro h1{margin:5px 0 3px;font-size:21px}
+  .page-content:has(.portal-voice-assistant)>.page-intro p{font-size:9px}
+  .page-content:has(.portal-voice-assistant)>.panel:has(.portal-voice-assistant){padding:12px;margin:0}
+  .page-content:has(.portal-voice-assistant) .voice-session-controls{gap:5px}
+  .page-content:has(.portal-voice-assistant) .voice-consent{font-size:9px}
+}
+
 .notification-list {
   min-height: 60px;
   overflow-y: auto;
@@ -821,3 +919,131 @@ body {
 .billing-return-card p{font-size:12px;line-height:1.8;color:#788780;margin:0 0 23px}
 .billing-return-card small{font-size:9px;line-height:1.6;color:#929d98;margin-top:16px}
 @media(max-width:680px){.subscription-plan-grid{grid-template-columns:1fr;gap:10px}.subscription-plan-card{min-height:0;padding:18px}.subscription-status-row{align-items:flex-start}.subscription-manage-actions{justify-content:flex-start}.platform-subscription-actions{align-items:flex-start;flex-direction:column}.billing-return-card{padding:25px}.billing-return-card h1{font-size:25px}.subscription-required{min-height:50vh;padding:16px}.subscription-required h1{font-size:24px}.platform-subscription-filters select{flex:1;min-width:110px}.platform-subscription-pagination{align-items:flex-start;flex-direction:column}.platform-subscription-pagination>div{width:100%;justify-content:space-between}}
+/* Keep messaging inside the workspace viewport; scroll only the message panes. */
+.page-content:has(.messages-page){height:calc(100vh - 73px);min-height:0;overflow:hidden;display:flex;flex-direction:column}
+.messages-page{display:flex;flex:1;flex-direction:column;min-height:0;overflow:hidden}
+.messages-page>.page-intro,.messages-page>.message-tabs{flex:0 0 auto}
+.messages-page>.inbox-layout,.messages-page>.staff-chat-layout,.messages-page>.patient-message-layout{flex:1 1 0;height:0;min-height:0;margin-bottom:0}
+.messages-page .inbox-layout{min-height:0}
+.messages-page .inbox-list{display:flex;flex-direction:column;min-height:0;overflow-y:auto;overscroll-behavior:contain}
+.messages-page .inbox-list-heading{position:sticky;top:0;z-index:1;flex:0 0 auto;background:#fff}
+.messages-page .conversation-panel{height:100%;min-height:0;overflow:hidden}
+.messages-page .conversation-body{flex:1 1 auto;min-height:0;overflow-y:auto;overscroll-behavior:contain}
+.messages-page .reply-box{flex:0 0 auto}
+.messages-page .staff-chat-layout{min-height:0}
+.messages-page .staff-chat-layout>.panel{height:100%;display:flex;flex-direction:column;min-height:0;overflow:hidden;margin-bottom:0}
+.messages-page .staff-chat-layout>.panel>.panel-heading{flex:0 0 auto}
+.messages-page .staff-recipient-list{height:0;flex:1 1 0%;min-height:0;display:grid;grid-auto-rows:max-content;align-content:start;overflow-y:auto;overscroll-behavior:contain;scrollbar-gutter:stable}
+.messages-page .staff-chat-layout>.staff-conversation{height:100%;min-height:0}
+.messages-page .staff-message-list{flex:1 1 auto;min-height:0;overflow-y:auto;overscroll-behavior:contain}
+.messages-page .patient-message-layout{min-height:0}
+.messages-page .patient-message-layout>.panel{display:flex;flex-direction:column;min-height:0;overflow:hidden;margin-bottom:0}
+.messages-page .patient-chat-list{flex:1 1 auto;max-height:none;min-height:0;overflow-y:auto;overscroll-behavior:contain}
+
+@media(max-width:900px){
+  .page-content:has(.messages-page){height:calc(100vh - 65px)}
+}
+@media(max-width:680px){
+  .messages-page>.page-intro{margin-bottom:12px}
+  .messages-page>.message-tabs{margin-bottom:10px}
+  .messages-page>.inbox-layout{grid-template-columns:minmax(0,1fr);grid-template-rows:minmax(125px,32%) minmax(0,1fr)}
+  .messages-page .inbox-list{border-right:0;border-bottom:1px solid #edf1ef}
+  .messages-page .conversation-panel{min-height:0}
+  .messages-page>.staff-chat-layout{grid-template-columns:minmax(0,1fr);grid-template-rows:minmax(110px,29%) minmax(0,1fr);gap:8px}
+  .messages-page>.patient-message-layout{grid-template-columns:minmax(0,1fr);grid-template-rows:minmax(0,1fr) minmax(0,1fr);gap:8px}
+}
+/* Give the conversation panel more of the available viewport. */
+.page-content:has(.messages-page){padding:12px 24px 12px}
+.messages-page>.page-intro{margin-bottom:12px}
+.messages-page .conversation-body{display:flex;flex-direction:column}
+@media(max-width:680px){
+  .page-content:has(.messages-page){padding:8px 12px 8px}
+  .messages-page>.page-intro{margin-bottom:8px}
+  .messages-page>.message-tabs{margin-bottom:6px}
+  .messages-page>.inbox-layout{grid-template-rows:minmax(90px,22%) minmax(0,1fr)}
+}
+
+/* Patient portal chat: inbox on the left, readable thread and composer on the right. */
+.patient-inbox-layout{
+  flex:1 1 0;
+  height:0;
+  min-height:0;
+  grid-template-columns:minmax(270px,.72fr) minmax(0,1.6fr);
+  border:1px solid #e4ece7;
+  border-radius:16px;
+  background:#fff;
+  box-shadow:0 14px 36px #2844380a;
+}
+.patient-inbox-layout .inbox-list{background:#fff;border-right:1px solid #e9efeb}
+.patient-inbox-layout .inbox-list-heading{
+  height:66px;
+  padding:0 16px;
+  gap:9px;
+}
+.patient-inbox-layout .inbox-list-heading strong{font-size:13px;color:#344b43}
+.patient-inbox-layout .inbox-list-heading>span{font-size:10px;background:#edf5f0;color:#648472}
+.patient-inbox-layout .inbox-list-heading .icon-button{
+  width:32px;height:32px;margin-left:auto;
+  border:1px solid #e5eee8;background:#f8fbf9;color:#4d7b67;
+}
+.patient-inbox-layout .inbox-list-heading .icon-button:hover{background:#eaf4ee;color:#2d6a58}
+.patient-inbox-layout .inbox-item{
+  min-height:78px;
+  align-items:flex-start;
+  gap:11px;
+  padding:14px 13px;
+  border-left:3px solid transparent;
+  transition:background .16s ease,border-color .16s ease;
+}
+.patient-inbox-layout .inbox-item.active{background:#f2f7f4;border-left-color:#4e8c73}
+.patient-inbox-layout .inbox-item:hover{background:#f6faf7}
+.patient-inbox-layout .inbox-item:focus-visible{position:relative;z-index:1;outline:2px solid #75a68d;outline-offset:-2px}
+.patient-inbox-layout .inbox-item>.avatar{width:40px;height:40px;border-radius:13px;font-size:10px}
+.patient-inbox-layout .inbox-item-copy>div:first-child{align-items:center;gap:8px}
+.patient-inbox-layout .inbox-item-copy strong{font-size:12px;color:#40564d;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.patient-inbox-layout .inbox-item-copy time{flex:none;font-size:9px;color:#91a098}
+.patient-inbox-layout .inbox-item-copy p{margin:7px 0 0;font-size:11px;line-height:1.45;color:#78877f}
+.patient-inbox-layout .conversation-panel{background:#fff}
+.patient-inbox-layout .conversation-head{height:72px;flex:none;padding:0 20px;background:#fff}
+.patient-inbox-layout .conversation-head .avatar{width:40px;height:40px;border-radius:13px}
+.patient-inbox-layout .conversation-head .patient-cell strong{font-size:13px;color:#344a42}
+.patient-inbox-layout .conversation-head .patient-cell small{font-size:10px;color:#8a9991}
+.patient-inbox-layout .conversation-head .button{flex:none}
+.patient-inbox-layout .conversation-body{min-height:0;padding:22px 24px;background:#fbfcfb}
+.patient-inbox-layout .patient-thread-body{gap:13px}
+.patient-inbox-layout .patient-thread-body .message-bubble{
+  width:fit-content;
+  max-width:min(78%,620px);
+  padding:12px 14px;
+  border-radius:4px 14px 14px 14px;
+  box-shadow:0 2px 8px #2e483b08;
+}
+.patient-inbox-layout .patient-thread-body .patient-bubble{align-self:flex-start;background:#fff;border-color:#e7eee9}
+.patient-inbox-layout .patient-thread-body .staff-outbound{align-self:flex-end;background:#eaf4ee;border-color:#dfebe3;border-radius:14px 4px 14px 14px}
+.patient-inbox-layout .patient-thread-body .message-bubble p{margin:0;color:#43574e;font-size:12px;line-height:1.65;overflow-wrap:anywhere}
+.patient-inbox-layout .patient-thread-body .message-bubble small{display:block;margin-top:7px;color:#74897d;font-size:9px}
+.patient-inbox-layout .patient-thread-body .message-bubble time{display:block;margin-top:3px;color:#98a69e;font-size:9px;text-align:right}
+.patient-inbox-layout .reply-box{padding:13px 18px 16px;background:#fff}
+.patient-inbox-layout .reply-box textarea{min-height:76px;max-height:150px;resize:vertical;padding:11px 12px;font-size:11px;line-height:1.55}
+.patient-inbox-layout .reply-controls{align-items:center;margin-top:9px}
+.patient-inbox-layout .reply-controls>span{max-width:58%;font-size:8px;color:#94a198;line-height:1.5}
+.patient-inbox-layout .patient-message-recipient{display:flex;align-items:center;gap:8px;color:#829188;font-size:9px}
+.patient-inbox-layout .patient-message-recipient select{height:34px;min-width:155px;padding:0 9px;border:1px solid #e5ece8;border-radius:8px;background:#fff;color:#52665b;font-size:9px}
+.patient-inbox-layout .patient-new-message-form{margin-top:auto}
+.patient-inbox-layout .patient-new-message-form textarea{min-height:76px}
+
+@media(max-width:680px){
+  .messages-page>.patient-inbox-layout{grid-template-columns:minmax(0,1fr);grid-template-rows:minmax(142px,30%) minmax(0,1fr);gap:0}
+  .patient-inbox-layout .inbox-list{border-right:0;border-bottom:1px solid #e9efeb}
+  .patient-inbox-layout .inbox-list-heading{height:48px;padding:0 12px}
+  .patient-inbox-layout .inbox-item{min-height:64px;padding:9px 11px}
+  .patient-inbox-layout .inbox-item>.avatar{width:34px;height:34px}
+  .patient-inbox-layout .conversation-head{height:60px;padding:0 12px}
+  .patient-inbox-layout .conversation-head .avatar{width:34px;height:34px}
+  .patient-inbox-layout .conversation-body{padding:13px 12px}
+  .patient-inbox-layout .patient-thread-body .message-bubble{max-width:88%}
+  .patient-inbox-layout .reply-box{padding:9px 10px 11px}
+  .patient-inbox-layout .reply-box textarea{min-height:58px}
+  .patient-inbox-layout .reply-controls>span{max-width:45%}
+  .patient-inbox-layout .patient-message-recipient select{min-width:110px;max-width:42vw}
+}

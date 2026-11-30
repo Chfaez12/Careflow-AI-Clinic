@@ -63,7 +63,6 @@ class RoomUpdate(BaseModel):
 
 
 class DoctorAvailabilityCreate(BaseModel):
-    staff_member_id: UUID
     weekday: int = Field(ge=0, le=6)
     starts_at: time
     ends_at: time

@@ -32,6 +32,19 @@ async def get_current_context(
     access_cookie: str | None = Cookie(default=None, alias=ACCESS_COOKIE),
     db: Session = Depends(get_db),
 ) -> AuthContext:
+    return await _resolve_context(credentials, access_cookie, db, enforce_mfa=True)
+
+
+async def get_mfa_context(
+    credentials: HTTPAuthorizationCredentials | None = Depends(bearer_scheme),
+    access_cookie: str | None = Cookie(default=None, alias=ACCESS_COOKIE),
+    db: Session = Depends(get_db),
+) -> AuthContext:
+    """Authenticate an AAL1 session only for the MFA challenge/verify endpoints."""
+    return await _resolve_context(credentials, access_cookie, db, enforce_mfa=False)
+
+
+async def _resolve_context(credentials, access_cookie, db, *, enforce_mfa: bool) -> AuthContext:
     access_token = (
         credentials.credentials
         if credentials is not None and credentials.scheme.lower() == "bearer"
@@ -57,6 +70,11 @@ async def get_current_context(
         raise HTTPException(status_code=403, detail="This CareFlow account has been deleted.")
     if not profile.is_active:
         raise HTTPException(status_code=403, detail="This CareFlow account is disabled.")
+    if enforce_mfa and profile.mfa_enabled and auth_user.get("aal") != "aal2":
+        raise HTTPException(
+            status_code=403,
+            detail={"code": "mfa_required", "message": "Verify your authenticator code to continue."},
+        )
 
     memberships = MembershipRepository(db).list_for_user(user_id)
     return AuthContext(

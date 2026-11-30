@@ -123,24 +123,46 @@ async def receptionist_dashboard(
 async def list_reception_appointments(
     clinic_id: UUID,
     day: date | None = Query(default=None),
-    appointment_status: str | None = Query(default=None, alias="status", max_length=30),
+    view: str = Query(default="all", pattern="^(all|today|upcoming|past)$"),
+    limit: int = Query(default=50, ge=1, le=200),
+    offset: int = Query(default=0, ge=0),
     context: AuthContext = Depends(require_clinic_role("receptionist")),
 ):
     staff = _get_receptionist(clinic_id, context)
-    starts_at, ends_at = _get_day_bounds(clinic_id, context, day)
-    rows = AppointmentRepository(context.db).list_for_period(
-        clinic_id, starts_at, ends_at, status=appointment_status
-    )
-    for appointment, patient in rows:
-        AuditEventRepository(context.db).record(
-            clinic_id=clinic_id,
-            actor_user_id=context.user.id,
-            patient_id=patient.id,
-            action="appointment.read_by_reception",
-            resource_type="appointment",
-            resource_id=str(appointment.id),
-            details={"source": "receptionist_portal", "staff_member_id": str(staff.id)},
+    repository = AppointmentRepository(context.db)
+    if day is not None or view == "today":
+        starts_at, ends_at = _get_day_bounds(clinic_id, context, day)
+        rows = repository.list_for_period(
+            clinic_id,
+            starts_at,
+            ends_at,
+            limit=limit + 1,
+            offset=offset,
         )
+    else:
+        # Validate clinic state before querying a clinic-wide appointment view.
+        _get_day_bounds(clinic_id, context, None)
+        rows = repository.list_for_clinic_view(
+            clinic_id,
+            view,
+            now=datetime.now(timezone.utc),
+            limit=limit + 1,
+            offset=offset,
+        )
+    AuditEventRepository(context.db).record(
+        clinic_id=clinic_id,
+        actor_user_id=context.user.id,
+        action="appointment.list_read_by_reception",
+        resource_type="appointment_collection",
+        details={
+            "source": "receptionist_portal",
+            "staff_member_id": str(staff.id),
+            "view": view,
+            "day": day.isoformat() if day else None,
+            "offset": offset,
+            "returned": len(rows),
+        },
+    )
     context.db.commit()
     return [_appointment_data(appointment, patient) for appointment, patient in rows]
 

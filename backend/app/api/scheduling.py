@@ -8,7 +8,6 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from app.dependencies.auth import AuthContext, require_clinic_role
 from app.repositories.appointments import AppointmentRepository
 from app.repositories.audit_events import AuditEventRepository
-from app.repositories.care_team import CareTeamRepository
 from app.repositories.clinic_setup import ClinicSetupRepository
 from app.repositories.clinics import ClinicRepository
 from app.repositories.memberships import MembershipRepository
@@ -29,12 +28,11 @@ async def list_bookable_doctors(
         raise HTTPException(status_code=404, detail="Clinic not found or inactive.")
     setup = ClinicSetupRepository(context.db)
     membership = MembershipRepository(context.db).get_for_user_and_clinic(context.user.id, clinic_id)
-    if membership is not None and membership.role == "patient":
-        if membership.patient_id is None:
-            raise HTTPException(status_code=403, detail="Patient membership is not linked to a patient record.")
-        doctors = CareTeamRepository(context.db).list_assigned_doctors(clinic_id, membership.patient_id)
-    else:
-        doctors = setup.list_active_doctors(clinic_id)
+    if membership is not None and membership.role == "patient" and membership.patient_id is None:
+        raise HTTPException(status_code=403, detail="Patient membership is not linked to a patient record.")
+    # Patient self-scheduling can use any active doctor in their clinic. Care-team
+    # restrictions still apply to clinical records and patient-to-doctor messaging.
+    doctors = setup.list_active_doctors(clinic_id)
     return [{"staff_member_id": doctor.id, "full_name": doctor.full_name} for doctor in doctors]
 
 
@@ -69,11 +67,8 @@ async def list_doctor_slots(
     if doctor is None:
         raise HTTPException(status_code=404, detail="Active doctor not found in this clinic.")
     membership = MembershipRepository(context.db).get_for_user_and_clinic(context.user.id, clinic_id)
-    if membership is not None and membership.role == "patient":
-        if membership.patient_id is None or CareTeamRepository(context.db).get_assigned_doctor(
-            clinic_id, membership.patient_id, staff_member_id
-        ) is None:
-            raise HTTPException(status_code=403, detail="You can request availability only for a doctor assigned to your care team.")
+    if membership is not None and membership.role == "patient" and membership.patient_id is None:
+        raise HTTPException(status_code=403, detail="Patient membership is not linked to a patient record.")
     slots = available_slots(setup, clinic, staff_member_id=staff_member_id, day=day, duration_minutes=duration_minutes)
     return {"clinic_id": clinic_id, "doctor_id": doctor.id, "day": day,
             "duration_minutes": duration_minutes, "slots": slots}

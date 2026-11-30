@@ -21,6 +21,7 @@ from app.schemas.patient_portal import (
     StaffMessageThread,
 )
 from app.services.notification_service import notify_users, patient_user, staff_user
+from app.services.message_realtime import message_realtime_hub
 
 
 router = APIRouter(prefix="/auth/clinics/{clinic_id}/messages", tags=["Clinic Messages"])
@@ -161,6 +162,7 @@ async def reply_to_patient_message(
         details={"source": "clinic_message_inbox", "purpose": "staff_reply"},
     )
     patient_user_id = patient_user(context.db, clinic_id, original.patient_id)
+    patient = PatientRepository(context.db).get_in_clinic(clinic_id, original.patient_id)
     if patient_user_id:
         notify_users(
             context.db, clinic_id=clinic_id, recipient_user_ids=[patient_user_id],
@@ -170,6 +172,29 @@ async def reply_to_patient_message(
         )
     context.db.commit()
     context.db.refresh(reply)
+    await message_realtime_hub.publish(
+        clinic_id,
+        [patient_user_id] if patient_user_id else [],
+        {
+            "type": "message.created",
+            "channel": "patient",
+            "message": {
+                "id": str(reply.id),
+                "patient_id": str(original.patient_id),
+                "patient_name": f"{patient.first_name} {patient.last_name}" if patient else None,
+                "sender_name": staff_member.full_name,
+                "direction": reply.direction,
+                "channel": reply.channel,
+                "body": reply.body,
+                "status": reply.status,
+                "triage_level": reply.triage_level,
+                "assigned_staff_id": str(staff_member.id),
+                "sender_staff_id": str(staff_member.id),
+                "reply_to_message_id": str(original.id),
+                "created_at": reply.created_at.isoformat(),
+            },
+        },
+    )
     return reply
 
 
@@ -371,4 +396,20 @@ async def send_internal_message(
     )
     context.db.commit()
     context.db.refresh(internal)
+    await message_realtime_hub.publish(
+        clinic_id,
+        [recipient_user_id] if recipient_user_id else [],
+        {
+            "type": "message.created",
+            "channel": "staff",
+            "message": {
+                "id": str(internal.id),
+                "body": internal.body,
+                "sender_staff_id": str(sender.id),
+                "recipient_staff_id": str(recipient.id),
+                "sender_name": sender.full_name,
+                "created_at": internal.created_at.isoformat(),
+            },
+        },
+    )
     return internal

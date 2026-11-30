@@ -4,6 +4,7 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, HTTPException, Query
 from app.dependencies.auth import AuthContext, require_clinic_role, require_platform_admin
 from app.models.notification import Notification
+from app.repositories.notifications import NotificationRepository
 from app.schemas.notification import NotificationList, NotificationRead
 from app.services.account_service import MEMBER_ROLES
 
@@ -61,6 +62,18 @@ async def read_all_notifications(
     return {"marked_read": updated}
 
 
+@router.delete("/clear-all")
+async def clear_notifications(
+    clinic_id: UUID,
+    context: AuthContext = Depends(require_clinic_role(*MEMBER_ROLES)),
+):
+    deleted = NotificationRepository(context.db).clear_for_user(
+        recipient_user_id=context.user.id,
+        clinic_id=clinic_id,
+    )
+    return {"deleted": deleted}
+
+
 @platform_router.get("", response_model=NotificationList)
 async def list_platform_notifications(
     limit: int = Query(default=30, ge=1, le=100),
@@ -104,3 +117,14 @@ async def read_all_platform_notifications(
     ).update({Notification.read_at: datetime.now(timezone.utc)}, synchronize_session=False)
     context.db.commit()
     return {"marked_read": updated}
+
+
+@platform_router.delete("/clear-all")
+async def clear_platform_notifications(
+    context: AuthContext = Depends(require_platform_admin),
+):
+    deleted = NotificationRepository(context.db).clear_for_user(
+        recipient_user_id=context.user.id,
+        clinic_id=None,
+    )
+    return {"deleted": deleted}

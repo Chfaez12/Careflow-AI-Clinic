@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from 'react';
 import { request } from '../../../lib/api';
+import { invalidateSubscriptionCache, writeSubscriptionCache } from '../../../lib/subscriptionCache';
 
 export default function BillingSuccessPage() {
   const [clinicId, setClinicId] = useState('');
@@ -25,6 +26,8 @@ export default function BillingSuccessPage() {
         if (cancelled) return;
         try {
           const subscription = await request(`/api/v1/subscriptions/${clinicId}/sync`, { method: 'POST' });
+          invalidateSubscriptionCache(clinicId);
+          writeSubscriptionCache(clinicId, subscription);
           if (['active', 'trialing'].includes(subscription.status)) {
             setState('active');
             window.location.replace('/?page=Subscription&checkout=complete');

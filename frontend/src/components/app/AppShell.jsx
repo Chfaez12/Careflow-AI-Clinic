@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect, useCallback, useRef } from 'react';
+import { useState, useEffect, useCallback } from 'react';
 import { Icon, initials } from '../shared/ui';
 import { request } from '../../lib/api';
 import { AuthScreen, RecoveryScreen, PendingScreen } from '../auth/AuthScreens';
@@ -8,6 +8,7 @@ import { Modal } from '../dialogs/Modal';
 import { LogoutConfirmation } from '../dialogs/LogoutConfirmation';
 import { PageContent } from '../workspace/PageContent';
 import { roleNames, navByRole } from '../shared/config.js';
+import { invalidateSubscriptionCache, readSubscriptionCache, SUBSCRIPTION_CACHE_TTL, writeSubscriptionCache } from '../../lib/subscriptionCache';
 
 async function findWorkspaceResults(role, clinicId, term) {
   const q = term.trim();
@@ -46,7 +47,6 @@ function App(){
   const [clinicId,setClinicId]=useState(''),[page,setPage]=useState('Overview'),[mobileOpen,setMobileOpen]=useState(false),[refresh,setRefresh]=useState(0),[modal,setModal]=useState(null),[query,setQuery]=useState(''),[activeQuery,setActiveQuery]=useState(''),[clinicInfo,setClinicInfo]=useState(null),[searchResults,setSearchResults]=useState([]),[searchBusy,setSearchBusy]=useState(false),[searchOpen,setSearchOpen]=useState(false);
   const [logoutPrompt,setLogoutPrompt]=useState(false),[logoutBusy,setLogoutBusy]=useState(false);
   const [notifications,setNotifications]=useState([]),[unreadNotifications,setUnreadNotifications]=useState(0),[notificationsOpen,setNotificationsOpen]=useState(false);
-  const notificationIds=useRef(new Set()),notificationsInitialized=useRef(false);
   const [subscriptionState,setSubscriptionState]=useState(null);
   const notify=useCallback((message)=>{setNotice(message);window.setTimeout(()=>setNotice(''),4500)},[]);
   const reload=useCallback(()=>setRefresh(v=>v+1),[]);
@@ -64,43 +64,57 @@ function App(){
       try{
         const result=await request(`/api/v1/subscriptions/${clinicId}`);
         if(!mounted)return;
-        setSubscriptionState({clinic_id:clinicId,...result});
+        const checked={clinic_id:clinicId,...result};
+        setSubscriptionState(checked);writeSubscriptionCache(clinicId,checked);
         if(!['active','trialing'].includes(result.status))timer=window.setTimeout(check,4000);
         else if(result.cancel_at_period_end)timer=window.setTimeout(check,60000);
       }catch{
-        if(mounted){setSubscriptionState({clinic_id:clinicId,status:'unknown'});timer=window.setTimeout(check,6000)}
+        if(mounted){setSubscriptionState(current=>current?.clinic_id===clinicId?current:{clinic_id:clinicId,status:'unknown'});timer=window.setTimeout(check,15000)}
       }
     };
-    setSubscriptionState(current=>current?.clinic_id===clinicId?current:null);
-    check();
-    return()=>{mounted=false;window.clearTimeout(timer)};
+    const cached=readSubscriptionCache(clinicId);
+    if(cached){
+      const {checkedAt,...subscription}=cached;
+      setSubscriptionState(subscription);
+      const age=Date.now()-checkedAt;
+      if(age<SUBSCRIPTION_CACHE_TTL)timer=window.setTimeout(check,SUBSCRIPTION_CACHE_TTL-age);
+      else check();
+    }else{
+      setSubscriptionState(current=>current?.clinic_id===clinicId?current:null);
+      check();
+    }
+    const onSubscriptionChanged=()=>{
+      invalidateSubscriptionCache(clinicId);
+      window.clearTimeout(timer);
+      check();
+    };
+    window.addEventListener('careflow:subscription-changed',onSubscriptionChanged);
+    return()=>{mounted=false;window.clearTimeout(timer);window.removeEventListener('careflow:subscription-changed',onSubscriptionChanged)};
   },[clinicId,role]);
   const clinic=clinicInfo||session?.memberships?.find(m=>m.clinic_id===clinicId)?.clinic;
   const currentSubscription=subscriptionState?.clinic_id===clinicId?subscriptionState:null;
   const subscriptionLocked=Boolean(clinicId&&role&&role!=='super_admin'&&(!currentSubscription||!['active','trialing'].includes(currentSubscription.status)));
-  const visiblePage=subscriptionLocked?(role==='clinic_admin'?'Subscription':'SubscriptionRequired'):page;
+  const visiblePage=subscriptionLocked&&page!=='Settings'?(role==='clinic_admin'?'Subscription':'SubscriptionRequired'):page;
   const notificationBase=role==='super_admin'?'/auth/platform/notifications':role&&clinicId?`/auth/clinics/${clinicId}/notifications`:'';
   const loadNotifications=useCallback(async()=>{
     if(!notificationBase)return;
     try{
       const result=await request(`${notificationBase}?limit=30`),items=result.items||[];
-      if(notificationsInitialized.current){
-        const newItems=items.filter(item=>!notificationIds.current.has(item.id));
-        const eventTypes=newItems.map(item=>item.event_type).filter(type=>type==='patient.message.received'||type==='patient.message.replied'||type==='staff.message.direct');
-        if(eventTypes.length)window.dispatchEvent(new CustomEvent('careflow:new-messages',{detail:{event_types:eventTypes}}));
-      }
-      notificationIds.current=new Set(items.map(item=>item.id));notificationsInitialized.current=true;
       setNotifications(items);setUnreadNotifications(Number(result.unread_count||0));
     }
     catch{setNotifications([]);setUnreadNotifications(0)}
   },[notificationBase]);
   useEffect(()=>{
-    notificationIds.current=new Set();notificationsInitialized.current=false;
     if(!notificationBase){setNotifications([]);setUnreadNotifications(0);return}
     loadNotifications();
     const timer=window.setInterval(loadNotifications,30000);
     return()=>window.clearInterval(timer);
   },[notificationBase,loadNotifications]);
+  useEffect(()=>{
+    const onMessage=()=>loadNotifications();
+    window.addEventListener('careflow:message',onMessage);
+    return()=>window.removeEventListener('careflow:message',onMessage);
+  },[loadNotifications]);
   useEffect(()=>{
     const term=query.trim();
     if(term.length<2){setSearchResults([]);setSearchBusy(false);return}
@@ -123,6 +137,10 @@ function App(){
   const readAllNotifications=async()=>{
     try{await request(`${notificationBase}/read-all`,{method:'POST'});const now=new Date().toISOString();setNotifications(items=>items.map(item=>({...item,read_at:item.read_at||now})));setUnreadNotifications(0)}catch(error){notify(error.message)}
   };
+  const clearNotifications=async()=>{
+    if(!notifications.length)return;
+    try{await request(`${notificationBase}/clear-all`,{method:'DELETE'});setNotifications([]);setUnreadNotifications(0);notify('Notifications cleared')}catch(error){notify(error.message)}
+  };
   const setAuth=(data,options={})=>{setSession(data);setAuthMode('login');setPage(options.startSubscription?'Subscription':'Overview');setNotice('');};
   const logout=()=>setLogoutPrompt(true);
   const confirmLogout=async()=>{setLogoutBusy(true);try{await request('/auth/logout',{method:'POST'});setSession(null);setClinicId('');setPage('Overview');setLogoutPrompt(false)}catch(e){notify(`Could not sign out. Please try again. ${e.message}`)}finally{setLogoutBusy(false)}};
@@ -142,7 +160,7 @@ function App(){
       <div className="sidebar-footer"><div className="user-mini"><div className="avatar avatar-small">{initials(session.profile?.full_name)}</div><span><strong>{session.profile?.full_name||'CareFlow user'}</strong><small>{roleNames[role]}</small></span><button className="icon-button signout" title="Sign out" onClick={logout}><Icon name="logout" size={17}/></button></div></div>
     </aside>
     <main className="main-area">
-      <header className="topbar"><div className="topbar-left"><button className="mobile-menu icon-button" onClick={()=>setMobileOpen(true)}><span className="hamburger">☰</span></button><div className="breadcrumb">{role==='super_admin'?'Platform':clinic?.name||'CareFlow'} <Icon name="chevron" size={14}/> <strong>{visiblePage}</strong></div></div><div className="topbar-actions"><div className="global-search"><label className="search-box"><Icon name="search" size={17}/><input aria-label="Search workspace" placeholder="Search patients, claims, pages…" value={query} onFocus={()=>setSearchOpen(true)} onBlur={()=>window.setTimeout(()=>setSearchOpen(false),120)} onChange={e=>{setQuery(e.target.value);if(activeQuery)setActiveQuery('');setSearchOpen(true)}} onKeyDown={e=>{if(e.key==='Escape')setSearchOpen(false);if(e.key==='Enter'&&visibleSearchResults.length)selectSearchResult(visibleSearchResults[0])}}/><kbd>↵</kbd></label>{searchOpen&&query.trim().length>=2&&<div className="global-search-results" role="listbox">{searchBusy&&<div className="global-search-hint">Searching your workspace…</div>}{!searchBusy&&visibleSearchResults.map((result,index)=><button type="button" role="option" key={`${result.page}-${result.label}-${index}`} onMouseDown={event=>event.preventDefault()} onClick={()=>selectSearchResult(result)}><span className="global-search-result-icon"><Icon name={result.detail==='Go to page'?'grid':'search'} size={15}/></span><span><strong>{result.label}</strong><small>{result.detail}</small></span><Icon name="chevron" size={14}/></button>)}{!searchBusy&&!visibleSearchResults.length&&<div className="global-search-hint">No matching records or pages.</div>}</div>}</div>{session.memberships?.filter(m=>m.status==='active').length>1&&<select className="clinic-select" value={clinicId} onChange={e=>{setClinicId(e.target.value);setPage('Overview');setQuery('');setActiveQuery('')}}>{session.memberships.filter(m=>m.status==='active').map(m=><option key={m.clinic_id} value={m.clinic_id}>{m.clinic?.name||m.clinic_id.slice(0,8)}</option>)}</select>}<div className="notification-wrap"><button className="icon-button notification" aria-label="Notifications" aria-expanded={notificationsOpen} onClick={()=>setNotificationsOpen(open=>!open)}><Icon name="bell" size={19}/>{unreadNotifications>0&&<span className="notification-count">{unreadNotifications>99?'99+':unreadNotifications}</span>}</button>{notificationsOpen&&<section className="notification-menu" aria-label="Notifications"><div className="notification-menu-head"><div><strong>Notifications</strong><small>{unreadNotifications?`${unreadNotifications} unread`:'You’re all caught up'}</small></div>{unreadNotifications>0&&<button type="button" onClick={readAllNotifications}>Mark all read</button>}</div><div className="notification-list">{notifications.map(item=><button type="button" key={item.id} className={`notification-item ${item.read_at?'read':''}`} onClick={()=>openNotification(item)}><span className="notification-unread-dot"/><span className="notification-copy"><strong>{item.title}</strong><small>{item.body}</small><time>{new Intl.DateTimeFormat(undefined,{dateStyle:'medium',timeStyle:'short'}).format(new Date(item.created_at))}</time></span></button>)}{!notifications.length&&<div className="notification-empty">No notifications yet. Updates will appear here.</div>}</div></section>}</div><button className="avatar top-avatar" onClick={()=>setModal({type:'profile'})}>{initials(session.profile?.full_name)}</button></div></header>
+      <header className="topbar"><div className="topbar-left"><button className="mobile-menu icon-button" onClick={()=>setMobileOpen(true)}><span className="hamburger">☰</span></button><div className="breadcrumb">{role==='super_admin'?'Platform':clinic?.name||'CareFlow'} <Icon name="chevron" size={14}/> <strong>{visiblePage}</strong></div></div><div className="topbar-actions"><div className="global-search"><label className="search-box"><Icon name="search" size={17}/><input aria-label="Search workspace" placeholder="Search patients, claims, pages…" value={query} onFocus={()=>setSearchOpen(true)} onBlur={()=>window.setTimeout(()=>setSearchOpen(false),120)} onChange={e=>{setQuery(e.target.value);if(activeQuery)setActiveQuery('');setSearchOpen(true)}} onKeyDown={e=>{if(e.key==='Escape')setSearchOpen(false);if(e.key==='Enter'&&visibleSearchResults.length)selectSearchResult(visibleSearchResults[0])}}/><kbd>↵</kbd></label>{searchOpen&&query.trim().length>=2&&<div className="global-search-results" role="listbox">{searchBusy&&<div className="global-search-hint">Searching your workspace…</div>}{!searchBusy&&visibleSearchResults.map((result,index)=><button type="button" role="option" key={`${result.page}-${result.label}-${index}`} onMouseDown={event=>event.preventDefault()} onClick={()=>selectSearchResult(result)}><span className="global-search-result-icon"><Icon name={result.detail==='Go to page'?'grid':'search'} size={15}/></span><span><strong>{result.label}</strong><small>{result.detail}</small></span><Icon name="chevron" size={14}/></button>)}{!searchBusy&&!visibleSearchResults.length&&<div className="global-search-hint">No matching records or pages.</div>}</div>}</div>{session.memberships?.filter(m=>m.status==='active').length>1&&<select className="clinic-select" value={clinicId} onChange={e=>{setClinicId(e.target.value);setPage('Overview');setQuery('');setActiveQuery('')}}>{session.memberships.filter(m=>m.status==='active').map(m=><option key={m.clinic_id} value={m.clinic_id}>{m.clinic?.name||m.clinic_id.slice(0,8)}</option>)}</select>}<div className="notification-wrap"><button className="icon-button notification" aria-label="Notifications" aria-expanded={notificationsOpen} onClick={()=>setNotificationsOpen(open=>!open)}><Icon name="bell" size={19}/>{unreadNotifications>0&&<span className="notification-count">{unreadNotifications>99?'99+':unreadNotifications}</span>}</button>{notificationsOpen&&<section className="notification-menu" aria-label="Notifications"><div className="notification-menu-head"><div><strong>Notifications</strong><small>{unreadNotifications?`${unreadNotifications} unread`:'You’re all caught up'}</small></div><div className="notification-menu-actions">{unreadNotifications>0&&<button className="notification-action" type="button" title="Mark all as read" aria-label="Mark all notifications as read" onClick={readAllNotifications}><Icon name="check" size={16}/></button>}{notifications.length>0&&<button className="notification-action clear" type="button" title="Clear all notifications" aria-label="Clear all notifications" onClick={clearNotifications}><Icon name="trash" size={16}/></button>}</div></div><div className="notification-list">{notifications.map(item=><button type="button" key={item.id} className={`notification-item ${item.read_at?'read':''}`} onClick={()=>openNotification(item)}><span className="notification-unread-dot"/><span className="notification-copy"><strong>{item.title}</strong><small>{item.body}</small><time>{new Intl.DateTimeFormat(undefined,{dateStyle:'medium',timeStyle:'short'}).format(new Date(item.created_at))}</time></span></button>)}{!notifications.length&&<div className="notification-empty">No notifications yet. Updates will appear here.</div>}</div></section>}</div><button type="button" className="avatar top-avatar" aria-label="View profile" title="View profile" onClick={()=>setModal({type:'profile'})}>{initials(session.profile?.full_name)}</button></div></header>
       <div className="page-content">{subscriptionLocked&&role!=='clinic_admin'?<div className="subscription-required"><div className="subscription-required-mark">✳</div><span className="eyebrow muted-eyebrow">SUBSCRIPTION REQUIRED</span><h1>This clinic’s workspace is locked.</h1><p>A clinic administrator must complete or renew the clinic subscription before staff can use its patient and scheduling tools.</p><button className="button button-quiet" onClick={()=>window.location.reload()}>Check subscription again</button></div>:<PageContent key={`${role}-${visiblePage}-${clinicId}-${refresh}`} role={role} page={visiblePage} clinicId={clinicId} session={session} notify={notify} reload={reload} setModal={setModal} query={activeQuery}/>}</div>
     </main>
     {notice&&<div className="toast"><span className="toast-check">✓</span>{notice}</div>}

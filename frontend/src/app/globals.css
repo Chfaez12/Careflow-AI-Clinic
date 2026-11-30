@@ -75,3 +75,16 @@
 .content-grid,.content-grid.admin-grid{grid-template-columns:minmax(0,1fr);}
 
 .global-search{position:relative;z-index:40}.global-search-results{position:absolute;top:calc(100% + 8px);right:0;width:100%;box-sizing:border-box;max-height:380px;overflow:auto;padding:6px;background:#fff;border:1px solid #e7eeea;border-radius:12px;box-shadow:0 16px 42px #203b3020}.global-search-results>button{width:100%;display:flex;align-items:center;gap:10px;padding:10px 9px;border:0;border-radius:8px;background:#fff;text-align:left;color:#53645d;cursor:pointer}.global-search-results>button:hover,.global-search-results>button:focus{background:#f4f8f5;outline:0}.global-search-results>button>span:nth-child(2){flex:1;min-width:0;display:grid;gap:3px}.global-search-results strong{font-size:11px;color:#3e544a;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.global-search-results small{font-size:9px;color:#8b9992}.global-search-result-icon{width:29px;height:29px;display:grid;place-items:center;border-radius:9px;background:#eef5f0;color:#5f9078}.global-search-hint{padding:14px 12px;color:#87958e;font-size:10px}.global-search .search-box{width:240px}@media(max-width:680px){.global-search .search-box{width:37px}.global-search:focus-within .search-box{width:min(67vw,260px);position:absolute;right:0;top:50%;transform:translateY(-50%);z-index:2;background:#fff;border:1px solid #e9eeec}.global-search:focus-within .search-box input,.global-search:focus-within .search-box kbd{display:block}.global-search-results{right:0;top:calc(100% + 12px);width:min(67vw,260px)}}
+/* Authenticator setup and status in the shared account settings page. */
+.mfa-help{max-width:650px;color:#7b8a84;font-size:12px;line-height:1.7;margin:0 0 16px}
+.mfa-enabled{display:flex;align-items:flex-start;gap:11px;margin:6px 0 18px;padding:14px;border:1px solid #dcebe3;border-radius:11px;background:#f6faf7}
+.mfa-enabled strong{font-size:13px;color:#416958}
+.mfa-enabled p{margin:5px 0 0;color:#7d8e85;font-size:11px;line-height:1.6}
+.mfa-status-dot{width:9px;height:9px;flex:none;border-radius:50%;background:#3e9877;margin-top:3px;box-shadow:0 0 0 4px #e2f2e9}
+.mfa-qr{display:block;width:190px;height:190px;object-fit:contain;padding:10px;border:1px solid #e5ece8;border-radius:10px;background:white;margin:14px 0}
+.mfa-manual-key{display:grid;gap:6px;margin:12px 0 18px;color:#84918b;font-size:10px}
+.mfa-manual-key code{width:fit-content;max-width:100%;padding:9px 11px;border:1px solid #e8edeb;border-radius:8px;background:#f8faf9;color:#44564e;font-size:12px;overflow-wrap:anywhere;user-select:all}
+.mfa-form{display:flex;align-items:flex-end;gap:10px;flex-wrap:wrap;margin-top:14px}
+.mfa-form .field{width:min(100%,270px)}
+.mfa-actions{display:flex;gap:8px;flex-wrap:wrap}
+@media(max-width:600px){.mfa-form{align-items:stretch;flex-direction:column}.mfa-form .field{width:100%}.mfa-actions{width:100%}.mfa-actions .button,.mfa-form>.button{width:100%}}

@@ -29,6 +29,9 @@ class UserProfile(Base):
     role: Mapped[str] = mapped_column(String(30), default="user", nullable=False)
     is_super_admin: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     is_active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    mfa_enabled: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    mfa_factor_id: Mapped[str | None] = mapped_column(String(80))
+    mfa_pending_factor_id: Mapped[str | None] = mapped_column(String(80))
     deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     is_active_before_delete: Mapped[bool | None] = mapped_column(Boolean)
     deleted_by_user_id: Mapped[UUID | None] = mapped_column(

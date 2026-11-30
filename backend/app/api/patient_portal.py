@@ -1,12 +1,16 @@
 """Self-service patient portal endpoints."""
 
+import json
+import logging
 import re
-from uuid import UUID
+from datetime import timedelta
+from uuid import UUID, uuid4
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Response, status
 from sqlalchemy.exc import IntegrityError
 
 from app.dependencies.auth import AuthContext, require_clinic_role
+from app.core.config import settings
 from app.models.appointment import Appointment
 from app.models.message import Message
 from app.models.outbox_event import OutboxEvent
@@ -27,12 +31,74 @@ from app.schemas.patient_portal import (
     PortalMessageCreate,
     PortalMessageRead,
 )
+from app.schemas.portal_voice_assistant import PortalAssistantRequest, PortalAssistantResponse
 from app.services.scheduling_service import booking_fingerprint, validate_booking
 from app.services.notification_service import notify_appointment_change, notify_users, staff_user
+from app.services.message_realtime import message_realtime_hub
+from app.services.portal_voice_assistant import respond_to_patient
 
 
 router = APIRouter(prefix="/auth/clinics/{clinic_id}/portal", tags=["Patient Portal"])
 PATIENT_MUTABLE_APPOINTMENT_STATUSES = {"scheduled", "booked", "confirmed", "requested"}
+logger = logging.getLogger(__name__)
+
+
+@router.post("/voice/session", status_code=status.HTTP_201_CREATED)
+async def create_patient_voice_session(
+    clinic_id: UUID,
+    context: AuthContext = Depends(require_clinic_role("patient")),
+):
+    """Create a short-lived room token and privately dispatch the signed-in patient context."""
+    _get_linked_patient(clinic_id, context)
+    clinic = ClinicRepository(context.db).get(clinic_id)
+    if clinic is None:
+        raise HTTPException(status_code=404, detail="Clinic not found.")
+    if not all((settings.livekit_url, settings.livekit_api_key, settings.livekit_api_secret)):
+        raise HTTPException(status_code=503, detail="The voice assistant is not configured yet.")
+
+    try:
+        from livekit import api
+
+        room_name = f"careflow-patient-{uuid4()}"
+        identity = f"patient-{uuid4()}"
+        token = (
+            api.AccessToken(settings.livekit_api_key, settings.livekit_api_secret.get_secret_value())
+            .with_identity(identity)
+            .with_name("CareFlow patient")
+            .with_ttl(timedelta(minutes=15))
+            .with_grants(api.VideoGrants(
+                room_join=True,
+                room=room_name,
+                can_publish=True,
+                can_subscribe=True,
+                # Text chat uses LiveKit text streams, which require data publishing.
+                can_publish_data=True,
+                can_publish_sources=["microphone"],
+            ))
+            .to_jwt()
+        )
+        metadata = json.dumps({
+            "clinic_id": str(clinic_id),
+            "clinic_timezone": clinic.timezone or "UTC",
+            "careflow_access_token": context.access_token,
+        })
+        async with api.LiveKitAPI(
+            settings.livekit_url,
+            settings.livekit_api_key,
+            settings.livekit_api_secret.get_secret_value(),
+        ) as livekit:
+            dispatch = api.CreateAgentDispatchRequest(
+                agent_name="careflow-patient-portal",
+                room=room_name,
+                metadata=metadata,
+                **({"deployment": settings.livekit_agent_deployment} if settings.livekit_agent_deployment else {}),
+            )
+            await livekit.agent_dispatch.create_dispatch(dispatch)
+    except Exception as exc:
+        logger.warning("Could not create patient voice session (%s)", type(exc).__name__)
+        raise HTTPException(status_code=503, detail="Could not start the voice assistant. Please try again.") from exc
+
+    return {"server_url": settings.livekit_url, "participant_token": token}
 
 
 def _get_linked_patient(clinic_id: UUID, context: AuthContext):
@@ -182,6 +248,32 @@ async def get_my_patient_portal(
     }
 
 
+@router.post("/assistant/respond", response_model=PortalAssistantResponse)
+async def respond_to_portal_assistant(
+    clinic_id: UUID,
+    body: PortalAssistantRequest,
+    context: AuthContext = Depends(require_clinic_role("patient")),
+):
+    patient = _get_linked_patient(clinic_id, context)
+    repository = PatientPortalRepository(context.db)
+    clinic = ClinicRepository(context.db).get(clinic_id)
+    response = respond_to_patient(
+        body.message,
+        repository.list_appointments(clinic_id, patient.id),
+        clinic.timezone if clinic else "UTC",
+    )
+    _audit_portal_action(
+        repository,
+        clinic_id=clinic_id,
+        patient_id=patient.id,
+        context=context,
+        action="patient.portal.voice_assistant.used",
+        resource_type="patient_voice_assistant",
+    )
+    context.db.commit()
+    return response
+
+
 @router.get("/appointments", response_model=list[PortalAppointmentRead])
 async def list_my_appointments(
     clinic_id: UUID,
@@ -223,8 +315,8 @@ async def book_appointment(
 
     setup = ClinicSetupRepository(context.db)
     doctor = next((item for item in setup.list_active_doctors(clinic_id) if item.id == body.assigned_staff_id), None)
-    if doctor is None or CareTeamRepository(context.db).get_assigned_doctor(clinic_id, patient.id, body.assigned_staff_id) is None:
-        raise HTTPException(status_code=403, detail="You can book only with an active doctor assigned to your care team.")
+    if doctor is None:
+        raise HTTPException(status_code=404, detail="Active doctor not found in this clinic.")
     if appointments.lock_staff(clinic_id, doctor.id) is None:
         raise HTTPException(status_code=409, detail="The selected doctor is no longer active.")
     if body.room_id is not None and appointments.lock_room(clinic_id, body.room_id) is None:
@@ -303,8 +395,8 @@ async def reschedule_appointment(
     previous_assigned_staff_id = appointment.assigned_staff_id
     setup = ClinicSetupRepository(context.db)
     doctor = next((item for item in setup.list_active_doctors(clinic_id) if item.id == body.assigned_staff_id), None)
-    if doctor is None or CareTeamRepository(context.db).get_assigned_doctor(clinic_id, patient.id, body.assigned_staff_id) is None:
-        raise HTTPException(status_code=403, detail="You can book only with an active doctor assigned to your care team.")
+    if doctor is None:
+        raise HTTPException(status_code=404, detail="Active doctor not found in this clinic.")
     if appointments.lock_staff(clinic_id, doctor.id) is None:
         raise HTTPException(status_code=409, detail="The selected doctor is no longer active.")
     if body.room_id is not None and appointments.lock_room(clinic_id, body.room_id) is None:
@@ -501,6 +593,29 @@ async def send_patient_message(
     )
     context.db.commit()
     context.db.refresh(message)
+    await message_realtime_hub.publish(
+        clinic_id,
+        [recipient_user_id] if recipient_user_id else [],
+        {
+            "type": "message.created",
+            "channel": "patient",
+            "message": {
+                "id": str(message.id),
+                "patient_id": str(patient.id),
+                "patient_name": f"{patient.first_name} {patient.last_name}",
+                "sender_name": f"{patient.first_name} {patient.last_name}",
+                "direction": message.direction,
+                "channel": message.channel,
+                "body": message.body,
+                "status": message.status,
+                "triage_level": message.triage_level,
+                "assigned_staff_id": str(target.id),
+                "sender_staff_id": None,
+                "reply_to_message_id": None,
+                "created_at": message.created_at.isoformat(),
+            },
+        },
+    )
     result = PortalMessageRead.model_validate(message).model_dump()
     result["confirmation"] = "Your message was sent to the clinic for staff review."
     if message.triage_level == "emergency":

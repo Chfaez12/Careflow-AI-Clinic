@@ -5,17 +5,20 @@ from uuid import UUID
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
+from sqlalchemy.exc import IntegrityError
 
 from app.dependencies.auth import AuthContext, require_clinic_role
 from app.models.allergy import Allergy
 from app.models.ai_suggestion import AISuggestion
 from app.models.clinical_note import ClinicalNote
+from app.models.doctor_availability import DoctorAvailability
 from app.models.medical_condition import MedicalCondition
 from app.models.medication import Medication
 from app.models.order import Order
 from app.models.outbox_event import OutboxEvent
 from app.repositories.audit_events import AuditEventRepository
 from app.repositories.clinics import ClinicRepository
+from app.repositories.clinic_setup import ClinicSetupRepository
 from app.repositories.doctor_portal import DoctorPortalRepository
 from app.repositories.patient_portal import PatientPortalRepository
 from app.repositories.appointments import AppointmentRepository
@@ -40,6 +43,7 @@ from app.schemas.doctor_portal import (
     VisitConsentRequest,
     VisitUpdate,
 )
+from app.schemas.clinic_setup import DoctorAvailabilityCreate, DoctorAvailabilityRead
 from app.schemas.previsit_summary import PrevisitSummaryRead
 from app.services.previsit_summary_service import build_previsit_summary
 from app.services.medication_safety import record_match_warnings
@@ -102,6 +106,104 @@ def _audit(context: AuthContext, clinic_id: UUID, patient_id: UUID, action: str,
         resource_id=str(resource_id) if resource_id else None,
         details={"source": "doctor_portal", **(details or {})},
     )
+
+
+@router.get("/clinic-hours")
+async def get_doctor_clinic_hours(
+    clinic_id: UUID,
+    context: AuthContext = Depends(require_clinic_role("doctor")),
+):
+    _doctor_staff(clinic_id, context)
+    clinic = ClinicRepository(context.db).get(clinic_id)
+    if clinic is None or not clinic.is_active:
+        raise HTTPException(status_code=404, detail="Clinic not found or inactive.")
+    return ClinicSetupRepository(context.db).list_business_hours(clinic_id)
+
+
+@router.get("/availability", response_model=list[DoctorAvailabilityRead])
+async def list_own_doctor_availability(
+    clinic_id: UUID,
+    context: AuthContext = Depends(require_clinic_role("doctor")),
+):
+    staff = _doctor_staff(clinic_id, context)
+    return ClinicSetupRepository(context.db).list_availability(clinic_id, staff_member_id=staff.id)
+
+
+@router.post("/availability", response_model=DoctorAvailabilityRead, status_code=status.HTTP_201_CREATED)
+async def create_own_doctor_availability(
+    clinic_id: UUID,
+    body: DoctorAvailabilityCreate,
+    context: AuthContext = Depends(require_clinic_role("doctor")),
+):
+    staff = _doctor_staff(clinic_id, context)
+    clinic = ClinicRepository(context.db).get(clinic_id)
+    if clinic is None or not clinic.is_active:
+        raise HTTPException(status_code=404, detail="Clinic not found or inactive.")
+    setup = ClinicSetupRepository(context.db)
+    hours = setup.get_business_hour(clinic_id, body.weekday)
+    if (
+        hours is None
+        or hours.is_closed
+        or hours.opens_at is None
+        or hours.closes_at is None
+        or body.starts_at < hours.opens_at
+        or body.ends_at > hours.closes_at
+    ):
+        raise HTTPException(status_code=409, detail="Your availability must fit within the clinic's open hours for that weekday.")
+    for current in setup.list_availability(clinic_id, staff_member_id=staff.id):
+        date_ranges_overlap = (
+            (current.effective_to is None or current.effective_to >= body.effective_from)
+            and (body.effective_to is None or body.effective_to >= current.effective_from)
+        )
+        time_ranges_overlap = body.starts_at < current.ends_at and body.ends_at > current.starts_at
+        if current.is_active and current.weekday == body.weekday and date_ranges_overlap and time_ranges_overlap:
+            raise HTTPException(status_code=409, detail="This availability overlaps one of your active rules.")
+
+    availability = DoctorAvailability(
+        clinic_id=clinic_id,
+        staff_member_id=staff.id,
+        **body.model_dump(),
+    )
+    setup.add_availability(availability)
+    try:
+        context.db.flush()
+        AuditEventRepository(context.db).record(
+            clinic_id=clinic_id,
+            actor_user_id=context.user.id,
+            action="doctor.availability.created",
+            resource_type="doctor_availability",
+            resource_id=str(availability.id),
+            details={"source": "doctor_portal"},
+        )
+        context.db.commit()
+    except IntegrityError as exc:
+        context.db.rollback()
+        raise HTTPException(status_code=409, detail="This availability rule already exists.") from exc
+    context.db.refresh(availability)
+    return availability
+
+
+@router.delete("/availability/{availability_id}", status_code=status.HTTP_204_NO_CONTENT)
+async def deactivate_own_doctor_availability(
+    clinic_id: UUID,
+    availability_id: UUID,
+    context: AuthContext = Depends(require_clinic_role("doctor")),
+):
+    staff = _doctor_staff(clinic_id, context)
+    setup = ClinicSetupRepository(context.db)
+    availability = setup.get_availability(clinic_id, availability_id)
+    if availability is None or availability.staff_member_id != staff.id:
+        raise HTTPException(status_code=404, detail="Availability rule not found in your doctor profile.")
+    availability.is_active = False
+    AuditEventRepository(context.db).record(
+        clinic_id=clinic_id,
+        actor_user_id=context.user.id,
+        action="doctor.availability.deactivated",
+        resource_type="doctor_availability",
+        resource_id=str(availability.id),
+        details={"source": "doctor_portal"},
+    )
+    context.db.commit()
 
 
 @router.get("/dashboard")
@@ -202,6 +304,8 @@ async def list_doctor_appointments(
     clinic_id: UUID,
     day: date | None = Query(default=None),
     view: str = Query(default="upcoming", pattern="^(all|upcoming|completed|previous)$"),
+    limit: int = Query(default=50, ge=1, le=200),
+    offset: int = Query(default=0, ge=0),
     context: AuthContext = Depends(require_clinic_role("doctor")),
 ):
     staff = _doctor_staff(clinic_id, context)
@@ -211,7 +315,7 @@ async def list_doctor_appointments(
         rows = repository.list_appointments(clinic_id, staff.id, starts_at, ends_at)
     else:
         rows = repository.list_appointments_by_view(
-            clinic_id, staff.id, view, datetime.now(timezone.utc)
+            clinic_id, staff.id, view, datetime.now(timezone.utc), limit=limit + 1, offset=offset
         )
     for appointment, patient in rows:
         _audit(context, clinic_id, patient.id, "appointment.read_by_doctor", "appointment", appointment.id)

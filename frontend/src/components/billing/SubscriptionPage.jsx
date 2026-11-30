@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from 'react';
 import { request } from '../../lib/api';
+import { invalidateSubscriptionCache } from '../../lib/subscriptionCache';
 import { Button, HeaderIntro, Panel, StatusBadge } from '../shared/ui';
 
 const plans = [
@@ -65,6 +66,8 @@ export function SubscriptionPage({ data, clinicId, reload, notify }) {
     setError('');
     try {
       const result = await request(`/api/v1/subscriptions/${clinicId}/sync`, { method: 'POST' });
+      invalidateSubscriptionCache(clinicId);
+      window.dispatchEvent(new Event('careflow:subscription-changed'));
       setResumeCheckoutUrl(result.checkout_url || '');
       if (['active', 'trialing'].includes(result.status) || !result.checkout_pending) reload();
       else setError('A checkout is already open or being confirmed. Resume it below instead of starting another payment.');
@@ -80,6 +83,8 @@ export function SubscriptionPage({ data, clinicId, reload, notify }) {
     setError('');
     try {
       await request(`/api/v1/subscriptions/${clinicId}/cancel`, { method: 'POST' });
+      invalidateSubscriptionCache(clinicId);
+      window.dispatchEvent(new Event('careflow:subscription-changed'));
       setCancelDialog(false);
       reload();
     } catch (exception) {
@@ -94,6 +99,8 @@ export function SubscriptionPage({ data, clinicId, reload, notify }) {
     setError('');
     try {
       await request(`/api/v1/subscriptions/${clinicId}/resume`, { method: 'POST' });
+      invalidateSubscriptionCache(clinicId);
+      window.dispatchEvent(new Event('careflow:subscription-changed'));
       reload();
     } catch (exception) {
       setError(exception.message || 'Could not resume this subscription.');

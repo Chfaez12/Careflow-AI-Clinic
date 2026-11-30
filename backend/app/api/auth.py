@@ -10,7 +10,7 @@ from sqlalchemy.orm import Session
 
 from app.core.config import settings
 from app.db import get_db
-from app.dependencies.auth import AuthContext, get_current_context
+from app.dependencies.auth import AuthContext, get_current_context, get_mfa_context
 from app.models.clinic import Clinic
 from app.models.clinic_membership import ClinicMembership
 from app.models.staff_member import StaffMember
@@ -26,6 +26,8 @@ from app.schemas.auth import (
     ClinicSignupRequest,
     EmailRequest,
     LoginRequest,
+    MfaDisableRequest,
+    MfaVerifyRequest,
     PasswordUpdateRequest,
     ProfileUpdateRequest,
     SessionExchangeRequest,
@@ -248,8 +250,123 @@ async def login(body: LoginRequest, response: Response, db: Session = Depends(ge
     memberships = memberships_repo.list_for_user(profile.id)
     if not profile.is_super_admin and not any(m.status in {"active", "invited"} for m in memberships):
         raise HTTPException(status_code=403, detail="No clinic membership is assigned to this account.")
+    if profile.mfa_enabled:
+        if not profile.mfa_factor_id:
+            raise HTTPException(status_code=403, detail="Authenticator setup needs account recovery. Contact support.")
+        challenge = await auth_request(
+            f"factors/{profile.mfa_factor_id}/challenge", access_token=data.get("access_token")
+        )
+        challenge_id = challenge.get("id")
+        if not challenge_id:
+            raise HTTPException(status_code=502, detail="Could not start the authenticator challenge.")
+        _set_session_cookies(response, data)
+        return {
+            "mfa_required": True,
+            "factor_id": profile.mfa_factor_id,
+            "challenge_id": challenge_id,
+        }
     _set_session_cookies(response, data)
     return session_result(data, profile, memberships)
+
+
+@router.get("/mfa/status")
+async def get_mfa_status(context: AuthContext = Depends(get_current_context)):
+    return {"enabled": context.user.mfa_enabled}
+
+
+@router.post("/mfa/enroll")
+async def enroll_totp(response: Response, context: AuthContext = Depends(get_current_context)):
+    """Start TOTP enrollment; the shared secret is returned once for QR setup."""
+    if context.user.mfa_enabled:
+        raise HTTPException(status_code=409, detail="Authenticator MFA is already enabled.")
+    if context.user.mfa_pending_factor_id:
+        await auth_request(
+            f"factors/{context.user.mfa_pending_factor_id}",
+            method="DELETE",
+            access_token=context.access_token,
+        )
+    factor = await auth_request(
+        "factors",
+        payload={"factor_type": "totp", "friendly_name": "CareFlow Google Authenticator"},
+        access_token=context.access_token,
+    )
+    factor_id = factor.get("id")
+    totp = factor.get("totp") or {}
+    if not factor_id or not (totp.get("qr_code") or totp.get("uri")):
+        raise HTTPException(status_code=502, detail="Authentication service did not return authenticator setup details.")
+    context.user.mfa_pending_factor_id = str(factor_id)
+    context.db.commit()
+    challenge = await auth_request(
+        f"factors/{factor_id}/challenge", access_token=context.access_token
+    )
+    challenge_id = challenge.get("id")
+    if not challenge_id:
+        raise HTTPException(status_code=502, detail="Could not start authenticator verification.")
+    response.headers["Cache-Control"] = "no-store"
+    return {
+        "factor_id": str(factor_id),
+        "challenge_id": str(challenge_id),
+        "qr_code": totp.get("qr_code"),
+        "secret": totp.get("secret"),
+        "uri": totp.get("uri"),
+    }
+
+
+@router.post("/mfa/verify", response_model=AuthResult)
+async def verify_totp(
+    body: MfaVerifyRequest,
+    response: Response,
+    context: AuthContext = Depends(get_mfa_context),
+):
+    is_enrollment = body.factor_id == context.user.mfa_pending_factor_id
+    is_login = context.user.mfa_enabled and body.factor_id == context.user.mfa_factor_id
+    if not (is_enrollment or is_login):
+        raise HTTPException(status_code=403, detail="This authenticator challenge does not belong to your account.")
+    data = await auth_request(
+        f"factors/{body.factor_id}/verify",
+        payload={"challenge_id": body.challenge_id, "code": body.code},
+        access_token=context.access_token,
+    )
+    if not data.get("access_token") or not data.get("refresh_token"):
+        raise HTTPException(status_code=502, detail="Authenticator verification did not return a secure session.")
+    if is_enrollment:
+        context.user.mfa_enabled = True
+        context.user.mfa_factor_id = body.factor_id
+        context.user.mfa_pending_factor_id = None
+        context.db.commit()
+    memberships = MembershipRepository(context.db).list_for_user(context.user.id)
+    _set_session_cookies(response, data)
+    return session_result(data, context.user, memberships)
+
+
+@router.post("/mfa/disable")
+async def disable_totp(
+    body: MfaDisableRequest,
+    response: Response,
+    context: AuthContext = Depends(get_current_context),
+):
+    factor_id = context.user.mfa_factor_id
+    if not context.user.mfa_enabled or not factor_id:
+        raise HTTPException(status_code=409, detail="Authenticator MFA is not enabled.")
+    challenge = await auth_request(f"factors/{factor_id}/challenge", access_token=context.access_token)
+    challenge_id = challenge.get("id")
+    if not challenge_id:
+        raise HTTPException(status_code=502, detail="Could not start authenticator verification.")
+    session = await auth_request(
+        f"factors/{factor_id}/verify",
+        payload={"challenge_id": challenge_id, "code": body.code},
+        access_token=context.access_token,
+    )
+    verified_access_token = session.get("access_token")
+    if not verified_access_token:
+        raise HTTPException(status_code=502, detail="Authenticator verification did not return a secure session.")
+    await auth_request(f"factors/{factor_id}", method="DELETE", access_token=verified_access_token)
+    context.user.mfa_enabled = False
+    context.user.mfa_factor_id = None
+    context.user.mfa_pending_factor_id = None
+    context.db.commit()
+    _set_session_cookies(response, session)
+    return {"enabled": False}
 
 
 @router.post("/session/exchange", response_model=AuthResult)
@@ -259,9 +376,7 @@ async def exchange_supabase_session(
     db: Session = Depends(get_db),
 ):
     """Validate a Supabase email-link session and store it in HTTP-only cookies."""
-    # Email-link exchange is infrequent and needs the complete current Supabase
-    # user record (for example, email confirmation metadata). Keep this call
-    # remote; normal authenticated API requests use local cached-JWKS checks.
+
     auth_user = await auth_request("user", method="GET", access_token=body.access_token)
     try:
         user_id = UUID(auth_user["id"])
@@ -321,9 +436,6 @@ async def logout(
         if scheme.lower() == "bearer" and value:
             token = value
 
-    # Local logout must still succeed when Supabase cannot revoke an expired or
-    # already-invalid token. Clearing the HTTP-only cookies is the user-visible
-    # session boundary; a valid token is also revoked remotely when possible.
     try:
         if token:
             await auth_request("logout", access_token=token)
@@ -346,7 +458,7 @@ async def request_password_reset(body: EmailRequest):
 
 
 @router.put("/password")
-async def update_password(body: PasswordUpdateRequest, context: AuthContext = Depends(get_current_context)):
+async def update_password(body: PasswordUpdateRequest, context: AuthContext = Depends(get_mfa_context)):
     return await auth_request(
         "user", method="PUT", payload={"password": body.password}, access_token=context.access_token
     )
