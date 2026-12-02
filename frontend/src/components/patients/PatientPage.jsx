@@ -7,7 +7,7 @@ import { AddPatientMenu } from './PatientActions';
 
 const PATIENT_PAGE_SIZE=50;
 
-export function PatientPage({ role, data, search, setSearch, setModal, clinicId, reload, notify }) {
+export function PatientPage({ role, data, search, setSearch, setModal, clinicId, reload, notify, detail = null, setDetail }) {
   const [pageData,setPageData]=useState(data);
   const [pageOffset,setPageOffset]=useState(0);
   const [pageBusy,setPageBusy]=useState(false);
@@ -80,6 +80,21 @@ export function PatientPage({ role, data, search, setSearch, setModal, clinicId,
     }
   };
 
+  // The open chart lives in the address bar (/patients/<id>), so a refresh or a
+  // shared link reopens it, and Back closes it.
+  const chartFor = useRef(null);
+  useEffect(() => {
+    if (!setDetail) return;
+    if (detail) {
+      if (chartFor.current !== detail) { chartFor.current = detail; openChart(detail); }
+    } else {
+      chartFor.current = null;
+      setChart(null);
+    }
+  }, [detail]); // eslint-disable-line react-hooks/exhaustive-deps
+  const showChart = (patientId) => (setDetail ? setDetail(String(patientId)) : openChart(patientId));
+  const closeChart = () => (setDetail ? setDetail(null) : setChart(null));
+
   const loadAssignments = async (patientId) => {
     const assignments = await request(`/auth/clinics/${clinicId}/care-team/assignments?patient_id=${patientId}`);
     setChart((current) => current ? { ...current, assignments } : current);
@@ -126,7 +141,7 @@ export function PatientPage({ role, data, search, setSearch, setModal, clinicId,
       });
       setStaffId('');
       await loadAssignments(chart.patient.id);
-      notify('Care-team member assigned');
+      notify('Care team member assigned');
     } catch (error) {
       setChartError(error.message);
     } finally {
@@ -141,7 +156,7 @@ export function PatientPage({ role, data, search, setSearch, setModal, clinicId,
     try {
       await request(`/auth/clinics/${clinicId}/care-team/assignments/${assignment.id}`, { method: 'DELETE' });
       await loadAssignments(chart.patient.id);
-      notify('Care-team assignment removed');
+      notify('Removed from care team');
     } catch (error) {
       setChartError(error.message);
     } finally {
@@ -163,17 +178,17 @@ export function PatientPage({ role, data, search, setSearch, setModal, clinicId,
   };
 
   return <>
-    <HeaderIntro eyebrow="PEOPLE FIRST" title={role === 'doctor' || role === 'nurse' ? 'The people in your care.' : 'Patients'} description="Every patient record, thoughtfully organized and easy to reach." action={canCreate && (isClinicAdmin?<AddPatientMenu setModal={setModal}/>:<Button icon="plus" onClick={() => setModal({ type: 'patient' })}>Add patient</Button>)} />
+    <HeaderIntro eyebrow="PEOPLE FIRST" title={role === 'doctor' || role === 'nurse' ? 'Patients' : 'Patients'} description="Search and manage patient records." action={canCreate && (isClinicAdmin?<AddPatientMenu setModal={setModal}/>:<Button icon="plus" onClick={() => setModal({ type: 'patient' })}>Add patient</Button>)} />
       <Panel title="Patient directory" subtitle={`${patients.length?`${pageOffset+1}–${pageOffset+patients.length}`:'0'} patients${hasMore?' · more available':''}`} action={<SearchTools value={search} onChange={changeSearch} />}>
-      {patients.length ? <div className="table-wrap"><table><thead><tr><th>PATIENT</th><th>DATE OF BIRTH</th><th>CONTACT</th><th>ADDED</th><th /></tr></thead><tbody>
-        {patients.map((patient, index) => <tr key={patient.id}><td><div className="patient-cell"><div className={`avatar avatar-${index % 4}`}>{initials(`${patient.first_name} ${patient.last_name}`)}</div><span><strong>{patient.first_name} {patient.last_name}</strong><small>{patient.email || 'Patient record'}</small></span></div></td><td>{dateLabel(patient.date_of_birth)}</td><td>{patient.phone || '—'}</td><td>{dateLabel(patient.created_at)}</td><td><button className="button button-quiet compact" onClick={() => openChart(patient.id)}>View chart</button></td></tr>)}
-      </tbody></table></div> : <div className="empty-state"><span>✳</span><h3>No patient records yet</h3><p>{canCreate ? 'Add your first patient or import existing records to get started.' : 'Patients will appear here when they are assigned to your care team.'}</p>{canCreate && <Button icon="plus" onClick={() => setModal({ type: 'patient' })}>Add patient</Button>}</div>}
+      {patients.length ? <div className="table-wrap"><table><thead><tr><th>Patient</th><th>Date of birth</th><th>Contact</th><th>Added</th><th /></tr></thead><tbody>
+        {patients.map((patient, index) => <tr key={patient.id}><td><div className="patient-cell"><div className={`avatar avatar-${index % 4}`}>{initials(`${patient.first_name} ${patient.last_name}`)}</div><span><strong>{patient.first_name} {patient.last_name}</strong><small>{patient.email || 'Patient record'}</small></span></div></td><td>{dateLabel(patient.date_of_birth)}</td><td>{patient.phone || '—'}</td><td>{dateLabel(patient.created_at)}</td><td><button className="button button-quiet compact" onClick={() => showChart(patient.id)}>View chart</button></td></tr>)}
+      </tbody></table></div> : <div className="empty-state"><span>✳</span><h3>No patient records yet</h3><p>{canCreate ? 'Add your first patient or import existing records to get started.' : 'Patients appear here once they’re assigned to you.'}</p>{canCreate && <Button icon="plus" onClick={() => setModal({ type: 'patient' })}>Add patient</Button>}</div>}
       {(hasMore||pageOffset>0)&&<div className="table-actions"><Button quiet disabled={pageOffset===0||pageBusy} onClick={()=>loadPatientPage(Math.max(0,pageOffset-PATIENT_PAGE_SIZE))}>Previous</Button><span className="form-helper">Showing {patients.length?pageOffset+1:0}–{pageOffset+patients.length}</span><Button quiet disabled={!hasMore||pageBusy} onClick={()=>loadPatientPage(pageOffset+PATIENT_PAGE_SIZE)}>Next</Button></div>}
       </Panel>
 
-    {chart && <div className="modal-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget && !saving) setChart(null); }}>
+    {chart && <div className="modal-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget && !saving) closeChart(); }}>
       <section className="modal-card patient-chart-card" role="dialog" aria-modal="true" aria-labelledby="patient-chart-title">
-        <div className="modal-header"><div><span className="eyebrow muted-eyebrow">PATIENT CHART</span><h2 id="patient-chart-title">{chart.patient ? `${chart.patient.first_name} ${chart.patient.last_name}` : 'Loading patient…'}</h2></div><button className="icon-button" aria-label="Close patient chart" disabled={saving} onClick={() => setChart(null)}><Icon name="close" /></button></div>
+        <div className="modal-header"><div><span className="eyebrow muted-eyebrow">Patient chart</span><h2 id="patient-chart-title">{chart.patient ? `${chart.patient.first_name} ${chart.patient.last_name}` : 'Loading patient…'}</h2></div><button className="icon-button" aria-label="Close patient chart" disabled={saving} onClick={closeChart}><Icon name="close" /></button></div>
         {chartBusy && <div className="page-loading"><span className="spinner dark" />Loading patient chart…</div>}
         {chartError && <div className="form-message">{chartError}</div>}
         {!chartBusy && chart.patient && <>
@@ -186,14 +201,14 @@ export function PatientPage({ role, data, search, setSearch, setModal, clinicId,
             <div className="field-row"><PatientField label="Emergency contact" name="emergency_contact_name" value={chart.patient.emergency_contact_name}/><PatientField label="Emergency contact phone" name="emergency_contact_phone" value={chart.patient.emergency_contact_phone}/></div>
             <div className="modal-actions"><Button type="submit" disabled={saving}>{saving ? 'Saving…' : 'Save patient record'}</Button></div>
           </form> : <div className="patient-facts-grid"><PatientFact label="Date of birth" value={dateLabel(chart.patient.date_of_birth)}/><PatientFact label="Sex" value={pretty(chart.patient.sex || '—')}/><PatientFact label="Email" value={chart.patient.email}/><PatientFact label="Phone" value={chart.patient.phone}/><PatientFact label="Address" value={chart.patient.address}/><PatientFact label="Emergency contact" value={chart.patient.emergency_contact_name}/><PatientFact label="Emergency phone" value={chart.patient.emergency_contact_phone}/></div>}
-          {canAssignCareTeam && <Panel title="Care team" subtitle="Assign active doctors or nurses to this patient.">
+          {canAssignCareTeam && <Panel title="Care team" subtitle="Doctors and nurses who can view and treat this patient.">
             <form className="care-team-assign-form" onSubmit={assignStaff}><select value={staffId} onChange={(event) => setStaffId(event.target.value)} required><option value="">Choose a doctor or nurse</option>{staffOptions.map((staff) => <option key={staff.staff_member_id} value={staff.staff_member_id}>{staff.full_name} · {pretty(staff.role)}</option>)}</select><Button type="submit" disabled={saving || !staffId}>Assign staff</Button></form>
-            <div className="table-wrap"><table><thead><tr><th>STAFF MEMBER</th><th>ROLE</th><th>ASSIGNED</th><th /></tr></thead><tbody>{(chart.assignments || []).map((assignment) => <tr key={assignment.id}><td>{assignment.staff_name}</td><td>{pretty(assignment.staff_role)}</td><td>{dateLabel(assignment.assigned_at)}</td><td><button className="button button-quiet compact" disabled={saving} onClick={() => removeAssignment(assignment)}>Remove</button></td></tr>)}</tbody></table>{!chart.assignments?.length && <EmptyInline text="No staff are assigned to this patient yet." />}</div>
+            <div className="table-wrap"><table><thead><tr><th>Staff member</th><th>Role</th><th>Assigned</th><th /></tr></thead><tbody>{(chart.assignments || []).map((assignment) => <tr key={assignment.id}><td>{assignment.staff_name}</td><td>{pretty(assignment.staff_role)}</td><td>{dateLabel(assignment.assigned_at)}</td><td><button className="button button-quiet compact" disabled={saving} onClick={() => removeAssignment(assignment)}>Remove</button></td></tr>)}</tbody></table>{!chart.assignments?.length && <EmptyInline text="No staff are assigned to this patient yet." />}</div>
           </Panel>}
           {isNurse && <VitalsHistory vitals={chart.vitals || []} />}
           {isDoctor && chart.doctorChart && <DoctorChartSections chart={chart} clinicId={clinicId} notify={notify}/>}
           {!isDoctor && <Panel title="Patient timeline" subtitle="A chronological view of appointments, visits, and record activity.">
-            <div className="patient-timeline">{chart.timeline?.map((event, index) => <article className="patient-timeline-item" key={`${event.resource_id}-${index}`}><div className="timeline-point"/><div><div className="timeline-event-head"><strong>{event.title}</strong><span>{dateLabel(event.occurred_at)}</span></div><div className="timeline-event-meta"><StatusBadge value={event.event_type}/>{event.status && <StatusBadge value={event.status}/>}<small>{event.source}</small></div>{event.summary && <p>{event.summary}</p>}</div></article>)}{!chart.timeline?.length && <EmptyInline text="No timeline events are available for this patient." />}</div>
+            <div className="patient-timeline">{chart.timeline?.map((event, index) => <article className="patient-timeline-item" key={`${event.resource_id}-${index}`}><div className="timeline-point"/><div><div className="timeline-event-head"><strong>{event.title}</strong><span>{dateLabel(event.occurred_at)}</span></div><div className="timeline-event-meta"><StatusBadge value={event.event_type}/>{event.status && <StatusBadge value={event.status}/>}<small>{event.source}</small></div>{event.summary && <p>{event.summary}</p>}</div></article>)}{!chart.timeline?.length && <EmptyInline text="No activity recorded for this patient yet." />}</div>
             {chart.timelineHasMore && <div className="timeline-more"><Button quiet disabled={timelineBusy} onClick={loadMoreTimeline}>{timelineBusy ? 'Loading…' : 'Load older events'}</Button></div>}
           </Panel>}
         </>}
@@ -205,11 +220,11 @@ export function PatientPage({ role, data, search, setSearch, setModal, clinicId,
 function DoctorChartSections({chart,clinicId,notify}) {
   const [allergies,setAllergies]=useState(chart.allergies||[]),[conditions,setConditions]=useState(chart.conditions||[]),[medications,setMedications]=useState(chart.medications||[]),[busy,setBusy]=useState(false),[error,setError]=useState('');
   const mutate=async(path,method,body,success)=>{setBusy(true);setError('');try{await request(`/auth/clinics/${clinicId}/doctor/${path}`,{method,body});const fresh=await request(`/auth/clinics/${clinicId}/doctor/patients/${chart.patient.id}/chart`);setAllergies(fresh.allergies||[]);setConditions(fresh.conditions||[]);setMedications(fresh.medications||[]);notify(success)}catch(ex){setError(ex.message)}finally{setBusy(false)}};
-  return <><div className="content-grid"><Panel title="Allergies" subtitle="Active allergy records are considered by the prescription checker."><form className="availability-form" onSubmit={e=>{e.preventDefault();const f=Object.fromEntries(new FormData(e.currentTarget));mutate(`patients/${chart.patient.id}/allergies`,'POST',{substance:f.substance,reaction:f.reaction||null,severity:f.severity||null},'Allergy recorded');e.currentTarget.reset()}}><Field label="Substance" name="substance" required/><Field label="Reaction" name="reaction"/><label className="field"><span>Severity</span><select name="severity"><option value="">Not specified</option><option value="mild">Mild</option><option value="moderate">Moderate</option><option value="severe">Severe</option></select></label><Button type="submit" disabled={busy}>Add allergy</Button></form>{allergies.map(item=><div className="record-line" key={item.id}><span><strong>{item.substance}</strong><small>{item.reaction||'Reaction not recorded'} · {pretty(item.severity||'unspecified')} · {pretty(item.status)}</small></span><Button quiet compact disabled={busy} onClick={()=>mutate(`allergies/${item.id}`,'PATCH',{status:item.status==='active'?'resolved':'active'},'Allergy status updated')}>{item.status==='active'?'Resolve':'Reactivate'}</Button></div>)}</Panel>
-  <Panel title="Medical conditions" subtitle="Maintain the patient’s active problem list."><form className="availability-form" onSubmit={e=>{e.preventDefault();const f=Object.fromEntries(new FormData(e.currentTarget));mutate(`patients/${chart.patient.id}/conditions`,'POST',{name:f.name,code:f.code||null,code_system:f.code_system||null,onset_date:f.onset_date||null,notes:f.notes||null},'Condition recorded');e.currentTarget.reset()}}><Field label="Condition" name="name" required/><div className="field-row"><Field label="Code" name="code"/><Field label="Code system" name="code_system"/></div><Field label="Onset date" name="onset_date" type="date"/><Field label="Notes" name="notes"/><Button type="submit" disabled={busy}>Add condition</Button></form>{conditions.map(item=><div className="record-line" key={item.id}><span><strong>{item.name}</strong><small>{pretty(item.status)}{item.onset_date?` · Since ${dateLabel(item.onset_date)}`:''}</small></span><Button quiet compact disabled={busy} onClick={()=>mutate(`conditions/${item.id}`,'PATCH',{status:item.status==='active'?'resolved':'active'},'Condition status updated')}>{item.status==='active'?'Resolve':'Reactivate'}</Button></div>)}</Panel></div>
+  return <><div className="content-grid"><Panel title="Allergies" subtitle="Active allergies are checked when a prescription is created."><form className="availability-form" onSubmit={e=>{e.preventDefault();const f=Object.fromEntries(new FormData(e.currentTarget));mutate(`patients/${chart.patient.id}/allergies`,'POST',{substance:f.substance,reaction:f.reaction||null,severity:f.severity||null},'Allergy recorded');e.currentTarget.reset()}}><Field label="Substance" name="substance" required/><Field label="Reaction" name="reaction"/><label className="field"><span>Severity</span><select name="severity"><option value="">Not specified</option><option value="mild">Mild</option><option value="moderate">Moderate</option><option value="severe">Severe</option></select></label><Button type="submit" disabled={busy}>Add allergy</Button></form>{allergies.map(item=><div className="record-line" key={item.id}><span><strong>{item.substance}</strong><small>{item.reaction||'Reaction not recorded'} · {pretty(item.severity||'unspecified')} · {pretty(item.status)}</small></span><Button quiet compact disabled={busy} onClick={()=>mutate(`allergies/${item.id}`,'PATCH',{status:item.status==='active'?'resolved':'active'},'Allergy status updated')}>{item.status==='active'?'Resolve':'Reactivate'}</Button></div>)}</Panel>
+  <Panel title="Medical conditions" subtitle="The patient’s active problem list."><form className="availability-form" onSubmit={e=>{e.preventDefault();const f=Object.fromEntries(new FormData(e.currentTarget));mutate(`patients/${chart.patient.id}/conditions`,'POST',{name:f.name,code:f.code||null,code_system:f.code_system||null,onset_date:f.onset_date||null,notes:f.notes||null},'Condition recorded');e.currentTarget.reset()}}><Field label="Condition" name="name" required/><div className="field-row"><Field label="Code" name="code"/><Field label="Code system" name="code_system"/></div><Field label="Onset date" name="onset_date" type="date"/><Field label="Notes" name="notes"/><Button type="submit" disabled={busy}>Add condition</Button></form>{conditions.map(item=><div className="record-line" key={item.id}><span><strong>{item.name}</strong><small>{pretty(item.status)}{item.onset_date?` · Since ${dateLabel(item.onset_date)}`:''}</small></span><Button quiet compact disabled={busy} onClick={()=>mutate(`conditions/${item.id}`,'PATCH',{status:item.status==='active'?'resolved':'active'},'Condition status updated')}>{item.status==='active'?'Resolve':'Reactivate'}</Button></div>)}</Panel></div>
   {error&&<div className="form-message">{error}</div>}
-  <Panel title="Current medications" subtitle="Discontinuation records the current date as the medication end date."><div className="table-wrap"><table><thead><tr><th>MEDICATION</th><th>DOSE / ROUTE</th><th>FREQUENCY</th><th>STATUS</th><th/></tr></thead><tbody>{medications.map(item=><tr key={item.id}><td>{item.name}</td><td>{[item.dose,item.route].filter(Boolean).join(' · ')||'—'}</td><td>{item.frequency||'—'}</td><td><StatusBadge value={item.status}/></td><td>{item.status==='active'&&<Button quiet compact disabled={busy} onClick={()=>mutate(`medications/${item.id}/discontinue`,'POST',undefined,'Medication discontinued')}>Discontinue</Button>}</td></tr>)}</tbody></table>{!medications.length&&<EmptyInline text="No medication records."/>}</div></Panel>
-  <div className="content-grid"><Panel title="Appointments" subtitle="Patient appointment history"><div className="record-section">{(chart.appointments||[]).map(item=><div className="record-line" key={item.id}><span>{dateLabel(item.starts_at)} · {timeLabel(item.starts_at)}</span><StatusBadge value={item.status}/></div>)}{!chart.appointments?.length&&<EmptyInline text="No appointments recorded."/>}</div></Panel><Panel title="Visits" subtitle="Past and current clinical visits"><div className="record-section">{(chart.visits||[]).map(item=><div className="record-line" key={item.id}><span>{dateLabel(item.started_at)} · {pretty(item.status)}</span><code>{item.id.slice(0,8)}</code></div>)}{!chart.visits?.length&&<EmptyInline text="No visits recorded."/>}</div></Panel></div>
+  <Panel title="Current medications" subtitle="Discontinuing a medication sets today as its end date."><div className="table-wrap"><table><thead><tr><th>Medication</th><th>Dose / route</th><th>Frequency</th><th>Status</th><th/></tr></thead><tbody>{medications.map(item=><tr key={item.id}><td>{item.name}</td><td>{[item.dose,item.route].filter(Boolean).join(' · ')||'—'}</td><td>{item.frequency||'—'}</td><td><StatusBadge value={item.status}/></td><td>{item.status==='active'&&<Button quiet compact disabled={busy} onClick={()=>mutate(`medications/${item.id}/discontinue`,'POST',undefined,'Medication discontinued')}>Discontinue</Button>}</td></tr>)}</tbody></table>{!medications.length&&<EmptyInline text="No medication records."/>}</div></Panel>
+  <div className="content-grid"><Panel title="Appointments" subtitle="Past and upcoming appointments"><div className="record-section">{(chart.appointments||[]).map(item=><div className="record-line" key={item.id}><span>{dateLabel(item.starts_at)} · {timeLabel(item.starts_at)}</span><StatusBadge value={item.status}/></div>)}{!chart.appointments?.length&&<EmptyInline text="No appointments recorded."/>}</div></Panel><Panel title="Visits" subtitle="Past and current clinical visits"><div className="record-section">{(chart.visits||[]).map(item=><div className="record-line" key={item.id}><span>{dateLabel(item.started_at)} · {pretty(item.status)}</span><code>{item.id.slice(0,8)}</code></div>)}{!chart.visits?.length&&<EmptyInline text="No visits recorded."/>}</div></Panel></div>
   <Panel title="Recent vitals" subtitle="Most recent observations first"><VitalsHistory vitals={chart.vitals||[]}/></Panel></>;
 }
 
@@ -223,7 +238,7 @@ function PatientFact({ label, value }) {
 
 function VitalsHistory({ vitals }) {
   return <Panel title="Vital observations" subtitle={`${vitals.length} recent observations · newest first`}>
-    <div className="table-wrap"><table><thead><tr><th>RECORDED</th><th>BLOOD PRESSURE</th><th>HEART RATE</th><th>RESPIRATION</th><th>TEMPERATURE</th><th>O₂</th><th>WEIGHT</th><th>PAIN</th><th>NOTES</th></tr></thead><tbody>
+    <div className="table-wrap"><table><thead><tr><th>Recorded</th><th>Blood pressure</th><th>Heart rate</th><th>Respiration</th><th>Temperature</th><th>O₂</th><th>Weight</th><th>Pain</th><th>Notes</th></tr></thead><tbody>
       {vitals.map((vital) => <tr key={vital.id}>
         <td>{dateLabel(vital.recorded_at)}<small className="sub-cell">{timeLabel(vital.recorded_at)}</small></td>
         <td>{vital.blood_pressure_systolic != null ? `${vital.blood_pressure_systolic}/${vital.blood_pressure_diastolic} mmHg` : '—'}</td>

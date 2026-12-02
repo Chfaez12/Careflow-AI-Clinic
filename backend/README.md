@@ -95,6 +95,10 @@ All paths below are prefixed with `/auth` and require a bearer access token.
 | `POST` | `/auth/clinics/{clinic_id}/doctor/visits/{visit_id}/start` | Doctor | Start an active visit assigned to the doctor |
 | `PATCH` | `/auth/clinics/{clinic_id}/doctor/visits/{visit_id}` | Doctor | Update the visit chief complaint |
 | `PUT` | `/auth/clinics/{clinic_id}/doctor/visits/{visit_id}/recording-consent` | Doctor | Record the patient's recording consent decision and timestamp |
+| `POST` | `/auth/clinics/{clinic_id}/doctor/visits/{visit_id}/scribe/session` | Doctor | Start the consent-gated room and return a short-lived microphone-only LiveKit token |
+| `GET` | `/auth/clinics/{clinic_id}/doctor/visits/{visit_id}/scribe/session` | Doctor | Read the scribe session state |
+| `GET` | `/auth/clinics/{clinic_id}/doctor/visits/{visit_id}/scribe/transcript` | Doctor | Read persisted transcript segments for the assigned visit |
+| `POST` | `/auth/clinics/{clinic_id}/doctor/visits/{visit_id}/scribe/stop` | Doctor | Stop transcription and close the LiveKit room |
 | `GET` | `/auth/clinics/{clinic_id}/doctor/visits/{visit_id}/notes` | Doctor | List visit notes, including drafts and signed notes |
 | `POST` | `/auth/clinics/{clinic_id}/doctor/visits/{visit_id}/notes` | Doctor | Create a DRAFT clinical note |
 | `PATCH` | `/auth/clinics/{clinic_id}/doctor/notes/{note_id}` | Note author | Edit an unsigned draft note |
@@ -155,8 +159,22 @@ not assigned to another doctor. Signed notes and orders cannot be edited; order
 drafts can be edited or cancelled. Signing a prescription creates its active
 medication record, and the doctor can discontinue an active medication.
 Recording consent is stored on the visit with the time the decision was
-recorded. AI suggestion endpoints review suggestions already stored for a
-visit; this backend currently has no Bedrock generation service configured.
+recorded. The scribe agent sends transcript segments and, after the room ends,
+unsigned AI note/order suggestions using LiveKit Inference; this project does
+not currently call Bedrock.
+The doctor scribe uses a separate LiveKit project configured with
+`SCRIBE_LIVEKIT_URL`, `SCRIBE_LIVEKIT_API_KEY`, `SCRIBE_LIVEKIT_API_SECRET`,
+`SCRIBE_LIVEKIT_AGENT_NAME`, and optional
+`SCRIBE_LIVEKIT_AGENT_DEPLOYMENT`. The same random `SCRIBE_INGEST_TOKEN` must be
+set in backend `.env` and `doctor-prescription/.env.local`. The agent posts final
+transcript segments to `/internal/visit-scribe/sessions/{session_id}/transcript-segments`;
+the backend verifies the service token, session, active visit, and current consent
+before storing each segment. Its `/drafts` endpoint accepts structured pending
+suggestions, validates order fields, and is idempotent per session. `POST
+.../complete` closes the session when its LiveKit job shuts down. Transcript
+reads are clinic and assigned-doctor scoped. Accepting a note suggestion creates
+an editable draft note; accepting an order suggestion creates an editable draft
+order. Doctors must still review and sign before a prescription becomes active.
 Nurse access to patient records requires a clinic-admin care-team assignment.
 Patients can message only an active doctor assigned through the care team.
 Reception can coordinate with that doctor using staff-only notes; those notes

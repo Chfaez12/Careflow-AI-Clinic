@@ -101,6 +101,42 @@ async def create_patient_voice_session(
     return {"server_url": settings.livekit_url, "participant_token": token}
 
 
+_WEEKDAY_NAMES = ("Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday")
+
+
+@router.get("/clinic-info")
+def get_portal_clinic_info(
+    clinic_id: UUID,
+    context: AuthContext = Depends(require_clinic_role("patient")),
+):
+    """Clinic details a patient may see: name, phone, address and opening hours.
+
+    The clinic's account email is left out on purpose: it is the clinic admin's
+    sign-in address, not a public contact.
+    """
+    _get_linked_patient(clinic_id, context)
+    clinic = ClinicRepository(context.db).get(clinic_id)
+    if clinic is None or not clinic.is_active:
+        raise HTTPException(status_code=404, detail="Clinic not found.")
+    hours = ClinicSetupRepository(context.db).list_business_hours(clinic_id)
+    return {
+        "name": clinic.name,
+        "phone": clinic.phone,
+        "address": clinic.address,
+        "timezone": clinic.timezone,
+        "business_hours": [
+            {
+                "weekday": item.weekday,
+                "day": _WEEKDAY_NAMES[item.weekday] if 0 <= item.weekday <= 6 else str(item.weekday),
+                "is_closed": bool(item.is_closed or item.opens_at is None or item.closes_at is None),
+                "opens_at": item.opens_at.strftime("%H:%M") if item.opens_at and not item.is_closed else None,
+                "closes_at": item.closes_at.strftime("%H:%M") if item.closes_at and not item.is_closed else None,
+            }
+            for item in hours
+        ],
+    }
+
+
 def _get_linked_patient(clinic_id: UUID, context: AuthContext):
     membership = next(
         (
@@ -160,7 +196,7 @@ def _triage_message(body: str) -> str:
 
 
 @router.get("/me")
-async def get_my_patient_portal(
+def get_my_patient_portal(
     clinic_id: UUID,
     context: AuthContext = Depends(require_clinic_role("patient")),
 ):
@@ -249,7 +285,7 @@ async def get_my_patient_portal(
 
 
 @router.post("/assistant/respond", response_model=PortalAssistantResponse)
-async def respond_to_portal_assistant(
+def respond_to_portal_assistant(
     clinic_id: UUID,
     body: PortalAssistantRequest,
     context: AuthContext = Depends(require_clinic_role("patient")),
@@ -275,7 +311,7 @@ async def respond_to_portal_assistant(
 
 
 @router.get("/appointments", response_model=list[PortalAppointmentRead])
-async def list_my_appointments(
+def list_my_appointments(
     clinic_id: UUID,
     context: AuthContext = Depends(require_clinic_role("patient")),
 ):
@@ -291,7 +327,7 @@ async def list_my_appointments(
 
 
 @router.post("/appointments", response_model=PortalAppointmentRead, status_code=status.HTTP_201_CREATED)
-async def book_appointment(
+def book_appointment(
     clinic_id: UUID,
     body: AppointmentBookingRequest,
     response: Response,
@@ -304,7 +340,7 @@ async def book_appointment(
         raise HTTPException(status_code=404, detail="Patient record not found.")
     fingerprint = booking_fingerprint(
         patient_id=patient.id, starts_at=body.starts_at, ends_at=body.ends_at,
-        assigned_staff_id=body.assigned_staff_id, room_id=body.room_id, reason=body.reason,
+        assigned_staff_id=body.assigned_staff_id, room_id=None, reason=body.reason,
     )
     existing = appointments.get_by_idempotency_key(clinic_id, idempotency_key)
     if existing is not None:
@@ -319,17 +355,15 @@ async def book_appointment(
         raise HTTPException(status_code=404, detail="Active doctor not found in this clinic.")
     if appointments.lock_staff(clinic_id, doctor.id) is None:
         raise HTTPException(status_code=409, detail="The selected doctor is no longer active.")
-    if body.room_id is not None and appointments.lock_room(clinic_id, body.room_id) is None:
-        raise HTTPException(status_code=404, detail="Active clinic room not found.")
     clinic = ClinicRepository(context.db).get(clinic_id)
     validate_booking(setup, clinic, starts_at=body.starts_at, ends_at=body.ends_at,
-                    staff_member_id=doctor.id, patient_id=patient.id, room_id=body.room_id)
+                    staff_member_id=doctor.id, patient_id=patient.id)
 
     appointment = Appointment(
         clinic_id=clinic_id,
         patient_id=patient.id,
         assigned_staff_id=doctor.id,
-        room_id=body.room_id,
+        room_id=None,
         idempotency_key=idempotency_key,
         request_fingerprint=fingerprint,
         starts_at=body.starts_at,
@@ -346,7 +380,7 @@ async def book_appointment(
         aggregate_type="appointment",
         aggregate_id=str(appointment.id),
         payload={"appointment_id": str(appointment.id), "patient_id": str(patient.id),
-                 "assigned_staff_id": str(doctor.id), "room_id": str(body.room_id) if body.room_id else None},
+                 "assigned_staff_id": str(doctor.id), "room_id": None},
     ))
     notify_appointment_change(
         context.db, appointment=appointment,
@@ -376,7 +410,7 @@ async def book_appointment(
 
 
 @router.patch("/appointments/{appointment_id}/reschedule", response_model=PortalAppointmentRead)
-async def reschedule_appointment(
+def reschedule_appointment(
     clinic_id: UUID,
     appointment_id: UUID,
     body: AppointmentRescheduleRequest,
@@ -399,17 +433,16 @@ async def reschedule_appointment(
         raise HTTPException(status_code=404, detail="Active doctor not found in this clinic.")
     if appointments.lock_staff(clinic_id, doctor.id) is None:
         raise HTTPException(status_code=409, detail="The selected doctor is no longer active.")
-    if body.room_id is not None and appointments.lock_room(clinic_id, body.room_id) is None:
-        raise HTTPException(status_code=404, detail="Active clinic room not found.")
     clinic = ClinicRepository(context.db).get(clinic_id)
     validate_booking(setup, clinic, starts_at=body.starts_at, ends_at=body.ends_at,
-                    staff_member_id=doctor.id, patient_id=patient.id, room_id=body.room_id,
+                    staff_member_id=doctor.id, patient_id=patient.id,
                     exclude_appointment_id=appointment.id)
 
     appointment.starts_at = body.starts_at
     appointment.ends_at = body.ends_at
     appointment.assigned_staff_id = doctor.id
-    appointment.room_id = body.room_id
+    # A new time may clash with the old room, so reception assigns one again at check-in.
+    appointment.room_id = None
     if body.reason is not None:
         appointment.reason = body.reason
     notify_appointment_change(
@@ -430,7 +463,7 @@ async def reschedule_appointment(
         aggregate_type="appointment",
         aggregate_id=str(appointment.id),
         payload={"appointment_id": str(appointment.id), "patient_id": str(patient.id),
-                 "assigned_staff_id": str(doctor.id), "room_id": str(body.room_id) if body.room_id else None},
+                 "assigned_staff_id": str(doctor.id), "room_id": None},
     ))
     context.db.commit()
     context.db.refresh(appointment)
@@ -438,7 +471,7 @@ async def reschedule_appointment(
 
 
 @router.post("/appointments/{appointment_id}/cancel", response_model=PortalAppointmentRead)
-async def cancel_appointment(
+def cancel_appointment(
     clinic_id: UUID,
     appointment_id: UUID,
     body: AppointmentCancelRequest,
@@ -477,7 +510,7 @@ async def cancel_appointment(
 
 
 @router.get("/messages", response_model=list[PortalMessageRead])
-async def list_my_messages(
+def list_my_messages(
     clinic_id: UUID,
     context: AuthContext = Depends(require_clinic_role("patient")),
 ):
@@ -498,7 +531,7 @@ async def list_my_messages(
 
 
 @router.get("/doctors", response_model=list[PortalDoctorRead])
-async def list_my_assigned_doctors(
+def list_my_assigned_doctors(
     clinic_id: UUID,
     context: AuthContext = Depends(require_clinic_role("patient")),
 ):
@@ -521,12 +554,12 @@ async def list_my_assigned_doctors(
 
 
 @router.get("/message-recipients", response_model=list[PortalMessageRecipientRead])
-async def list_message_recipients(
+def list_message_recipients(
     clinic_id: UUID,
     context: AuthContext = Depends(require_clinic_role("patient")),
 ):
     patient = _get_linked_patient(clinic_id, context)
-    doctors = CareTeamRepository(context.db).list_assigned_doctors(clinic_id, patient.id)
+    doctors = CareTeamRepository(context.db).list_messageable_doctors(clinic_id, patient.id)
     doctor_ids = {doctor.id for doctor in doctors}
     candidates = StaffMemberRepository(context.db).list_message_recipients(clinic_id)
     return [
@@ -548,9 +581,16 @@ async def send_patient_message(
     if target is None or not target.is_active:
         raise HTTPException(status_code=404, detail="Active clinic staff member not found.")
     if body.target_role == "doctor":
-        target = CareTeamRepository(context.db).get_assigned_doctor(clinic_id, patient.id, target.id)
+        target = next(
+            (doctor for doctor in CareTeamRepository(context.db).list_messageable_doctors(clinic_id, patient.id)
+             if doctor.id == target.id),
+            None,
+        )
         if target is None:
-            raise HTTPException(status_code=403, detail="You can only message a doctor assigned to your care team.")
+            raise HTTPException(
+                status_code=403,
+                detail="You can message a doctor on your care team or one you have an upcoming or recent appointment with.",
+            )
     elif target.role != "receptionist":
         raise HTTPException(status_code=403, detail="You can message only an active clinic receptionist or assigned doctor.")
     message = Message(

@@ -13,6 +13,7 @@ from app.api.clinic_messages import router as clinic_messages_router
 from app.api.message_realtime import router as message_realtime_router
 from app.api.clinic_setup import router as clinic_setup_router
 from app.api.doctor_portal import router as doctor_portal_router
+from app.api.visit_scribe_ingest import router as visit_scribe_ingest_router
 from app.api.patient_imports import router as patient_imports_router
 from app.api.patient_portal import router as patient_portal_router
 from app.api.nurse_portal import router as nurse_portal_router
@@ -24,6 +25,8 @@ from app.api.receptionist_portal import router as receptionist_portal_router
 from app.api.scheduling import router as scheduling_router
 from app.api.subscriptions import router as subscriptions_router
 from app.core.config import settings
+from app.middleware.request_timing import RequestTimingMiddleware
+from app.middleware.security_headers import SecurityHeadersMiddleware
 from app.services.appointment_outcomes import run_appointment_outcome_sweeper
 
 
@@ -40,13 +43,13 @@ async def lifespan(_: FastAPI):
 
 app = FastAPI(title=settings.app_name, lifespan=lifespan)
 
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=[origin.strip() for origin in settings.cors_origins.split(",") if origin.strip()],
-    allow_credentials=True,
-    allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
-    allow_headers=["Authorization", "Content-Type", "X-Bootstrap-Key", "Idempotency-Key"],
-)
+allowed_origins = {
+    origin.strip().rstrip("/")
+    for origin in settings.cors_origins.split(",")
+    if origin.strip()
+}
+if settings.frontend_url.strip():
+    allowed_origins.add(settings.frontend_url.strip().rstrip("/"))
 
 app.include_router(auth_router)
 app.include_router(audit_log_router)
@@ -57,6 +60,7 @@ app.include_router(clinic_setup_router)
 app.include_router(patient_imports_router)
 app.include_router(scheduling_router)
 app.include_router(doctor_portal_router)
+app.include_router(visit_scribe_ingest_router)
 app.include_router(care_team_router)
 app.include_router(patient_portal_router)
 app.include_router(patients_router)
@@ -69,4 +73,13 @@ app.include_router(platform_admin_router)
 app.include_router(platform_subscriptions_router)
 app.include_router(subscriptions_router)
 
+# Wrap the whole app so CORS headers are also attached to unhandled 500 errors.
+# Otherwise the browser hides the actual backend error behind a CORS message.
+app = CORSMiddleware(
+    app=SecurityHeadersMiddleware(RequestTimingMiddleware(app)),
+    allow_origins=sorted(allowed_origins),
+    allow_credentials=True,
+    allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
+    allow_headers=["Authorization", "Content-Type", "X-Bootstrap-Key", "Idempotency-Key"],
+)
 

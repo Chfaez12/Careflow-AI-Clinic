@@ -19,7 +19,7 @@ router = APIRouter(prefix="/auth/clinics/{clinic_id}/scheduling", tags=["Schedul
 
 
 @router.get("/doctors")
-async def list_bookable_doctors(
+def list_bookable_doctors(
     clinic_id: UUID,
     context: AuthContext = Depends(require_clinic_role("patient", "clinic_admin", "receptionist")),
 ):
@@ -37,7 +37,7 @@ async def list_bookable_doctors(
 
 
 @router.get("/rooms")
-async def list_available_rooms(
+def list_available_rooms(
     clinic_id: UUID,
     context: AuthContext = Depends(require_clinic_role("patient", "clinic_admin", "receptionist")),
 ):
@@ -49,7 +49,7 @@ async def list_available_rooms(
 
 
 @router.get("/doctors/{staff_member_id}/slots")
-async def list_doctor_slots(
+def list_doctor_slots(
     clinic_id: UUID,
     staff_member_id: UUID,
     day: date = Query(...),
@@ -75,7 +75,7 @@ async def list_doctor_slots(
 
 
 @router.get("/no-show-predictions", response_model=NoShowPredictionList)
-async def get_no_show_predictions(
+def get_no_show_predictions(
     clinic_id: UUID,
     day: date = Query(...),
     context: AuthContext = Depends(require_clinic_role("clinic_admin", "receptionist")),

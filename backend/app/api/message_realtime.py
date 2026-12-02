@@ -1,10 +1,10 @@
 """Authenticated WebSocket updates for clinic and staff message threads."""
 
+import asyncio
 from uuid import UUID
 
 from fastapi import APIRouter, WebSocket, WebSocketDisconnect
 
-from app.core.config import settings
 from app.db import SessionLocal
 from app.repositories.clinics import ClinicRepository
 from app.repositories.memberships import MembershipRepository
@@ -12,39 +12,17 @@ from app.repositories.staff_members import StaffMemberRepository
 from app.repositories.subscriptions import SubscriptionRepository
 from app.repositories.users import UserRepository
 from app.services.auth_service import get_supabase_user
+from app.services.live_access import mfa_satisfied, origin_allowed, watch_session
 from app.services.message_realtime import message_realtime_hub, send_message_events
 
-
 router = APIRouter(tags=["Message Realtime"])
+
 ACCESS_COOKIE = "careflow_access_token"
 STAFF_ROLES = {"clinic_admin", "doctor", "nurse", "receptionist", "billing_staff"}
 
 
-@router.websocket("/auth/clinics/{clinic_id}/messages/live")
-async def live_messages(websocket: WebSocket, clinic_id: UUID):
-    await websocket.accept()
-
-    origin = websocket.headers.get("origin")
-    allowed_origins = {
-        item.strip().rstrip("/")
-        for item in settings.cors_origins.split(",")
-        if item.strip()
-    }
-    if origin and origin.rstrip("/") not in allowed_origins:
-        await websocket.close(code=4403, reason="Origin is not allowed.")
-        return
-
-    token = websocket.cookies.get(ACCESS_COOKIE)
-    if not token:
-        await websocket.close(code=4401, reason="Authentication required.")
-        return
-    try:
-        claims = await get_supabase_user(token)
-        user_id = UUID(claims["id"])
-    except Exception:
-        await websocket.close(code=4401, reason="Invalid or expired session.")
-        return
-
+def _has_message_access(clinic_id: UUID, user_id: UUID, claims: dict) -> bool:
+    """Blocking check, used on connect and re-run while the socket is open."""
     with SessionLocal() as db:
         profile = UserRepository(db).get(user_id)
         clinic = ClinicRepository(db).get(clinic_id)
@@ -58,28 +36,55 @@ async def live_messages(websocket: WebSocket, clinic_id: UUID):
         )
         allowed = bool(
             profile and profile.is_active and profile.deleted_at is None
-            and (not profile.mfa_enabled or claims.get("aal") == "aal2")
+            and mfa_satisfied(profile, claims)
             and clinic and clinic.is_active and membership
         )
         if allowed:
             subscription = SubscriptionRepository(db).get_for_clinic(clinic_id)
             allowed = bool(subscription and subscription.status in {"active", "trialing"})
         if allowed and membership.role == "patient":
-            allowed = membership.patient_id is not None
-        elif allowed and membership.role in STAFF_ROLES:
+            return membership.patient_id is not None
+        if allowed and membership.role in STAFF_ROLES:
             staff = StaffMemberRepository(db).get_for_user(clinic_id, user_id)
-            allowed = bool(staff and staff.is_active and staff.role == membership.role)
-        else:
-            allowed = False
+            return bool(staff and staff.is_active and staff.role == membership.role)
+        return False
 
-    if not allowed:
+
+@router.websocket("/auth/clinics/{clinic_id}/messages/live")
+async def live_messages(websocket: WebSocket, clinic_id: UUID):
+    await websocket.accept()
+    if not origin_allowed(websocket):
+        await websocket.close(code=4403, reason="Origin is not allowed.")
+        return
+    token = websocket.cookies.get(ACCESS_COOKIE)
+    if not token:
+        await websocket.close(code=4401, reason="Authentication required.")
+        return
+    try:
+        claims = await get_supabase_user(token)
+        user_id = UUID(claims["id"])
+    except Exception:
+        await websocket.close(code=4401, reason="Invalid or expired session.")
+        return
+
+    if not await asyncio.to_thread(_has_message_access, clinic_id, user_id, claims):
         await websocket.close(code=4403, reason="Active clinic message access required.")
         return
 
     queue = await message_realtime_hub.connect(clinic_id, user_id)
+    sender = asyncio.create_task(send_message_events(websocket, queue))
+    watcher = asyncio.create_task(
+        watch_session(websocket, claims, lambda: _has_message_access(clinic_id, user_id, claims))
+    )
     try:
-        await send_message_events(websocket, queue)
-    except (WebSocketDisconnect, RuntimeError):
-        pass
+        # Whichever ends first (client left, or session/access ended) stops the other.
+        await asyncio.wait({sender, watcher}, return_when=asyncio.FIRST_COMPLETED)
     finally:
+        for task in (sender, watcher):
+            task.cancel()
+        for task in (sender, watcher):
+            try:
+                await task
+            except (asyncio.CancelledError, Exception):
+                pass  # disconnect or close errors: the socket is finished either way
         await message_realtime_hub.disconnect(clinic_id, user_id, queue)

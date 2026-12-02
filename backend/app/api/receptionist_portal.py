@@ -31,6 +31,7 @@ from app.schemas.receptionist_portal import (
 )
 from app.services.scheduling_service import booking_fingerprint, validate_booking
 from app.services.auth_service import get_supabase_user
+from app.services.live_access import mfa_satisfied, origin_allowed, watch_session
 from app.services.notification_service import notify_appointment_change
 
 
@@ -89,7 +90,7 @@ def _validate_assigned_doctor(repository: AppointmentRepository, clinic_id: UUID
 
 
 @router.get("/dashboard")
-async def receptionist_dashboard(
+def receptionist_dashboard(
     clinic_id: UUID,
     day: date | None = Query(default=None),
     context: AuthContext = Depends(require_clinic_role("receptionist")),
@@ -120,7 +121,7 @@ async def receptionist_dashboard(
 
 
 @router.get("/appointments", response_model=list[ReceptionAppointmentRead])
-async def list_reception_appointments(
+def list_reception_appointments(
     clinic_id: UUID,
     day: date | None = Query(default=None),
     view: str = Query(default="all", pattern="^(all|today|upcoming|past)$"),
@@ -168,7 +169,7 @@ async def list_reception_appointments(
 
 
 @router.post("/appointments", response_model=ReceptionAppointmentRead, status_code=status.HTTP_201_CREATED)
-async def create_reception_appointment(
+def create_reception_appointment(
     clinic_id: UUID,
     body: ReceptionAppointmentCreate,
     response: Response,
@@ -259,7 +260,7 @@ async def create_reception_appointment(
 
 
 @router.patch("/appointments/{appointment_id}/reschedule", response_model=ReceptionAppointmentRead)
-async def reschedule_reception_appointment(
+def reschedule_reception_appointment(
     clinic_id: UUID,
     appointment_id: UUID,
     body: ReceptionAppointmentReschedule,
@@ -327,7 +328,7 @@ async def reschedule_reception_appointment(
 
 
 @router.post("/appointments/{appointment_id}/cancel", response_model=ReceptionAppointmentRead)
-async def cancel_reception_appointment(
+def cancel_reception_appointment(
     clinic_id: UUID,
     appointment_id: UUID,
     body: AppointmentCancel,
@@ -372,7 +373,7 @@ async def cancel_reception_appointment(
 
 
 @router.post("/appointments/{appointment_id}/check-in")
-async def check_in_appointment(
+def check_in_appointment(
     clinic_id: UUID,
     appointment_id: UUID,
     context: AuthContext = Depends(require_clinic_role("receptionist")),
@@ -387,7 +388,23 @@ async def check_in_appointment(
     if existing_visit is not None:
         return {"appointment_id": appointment.id, "visit_id": existing_visit.id,
                 "appointment_status": appointment.status, "visit_status": existing_visit.status}
-    if appointment.status.casefold() not in EDITABLE_APPOINTMENT_STATUSES:
+    # The no-show sweeper marks an appointment "not attended" 15 minutes after its
+    # start if nobody checked the patient in. A patient who arrives late the same
+    # clinic day must still be checkable-in, so a same-day no_show is accepted.
+    late_check_in = False
+    if appointment.status.casefold() == "no_show":
+        clinic = ClinicRepository(context.db).get(clinic_id)
+        try:
+            zone = ZoneInfo(clinic.timezone) if clinic is not None else timezone.utc
+        except ZoneInfoNotFoundError:
+            zone = timezone.utc
+        if appointment.starts_at.astimezone(zone).date() != datetime.now(zone).date():
+            raise HTTPException(
+                status_code=409,
+                detail="This appointment was marked not attended on an earlier day. Book a new appointment instead.",
+            )
+        late_check_in = True
+    elif appointment.status.casefold() not in EDITABLE_APPOINTMENT_STATUSES:
         raise HTTPException(status_code=409, detail="This appointment cannot be checked in.")
 
     appointment.status = "arrived"
@@ -405,7 +422,7 @@ async def check_in_appointment(
         event_type="appointment.arrived",
         aggregate_type="appointment",
         aggregate_id=str(appointment.id),
-        payload={"appointment_id": str(appointment.id), "visit_id": str(visit.id)},
+        payload={"appointment_id": str(appointment.id), "visit_id": str(visit.id), "late_check_in": late_check_in},
     ))
     patient_record = appointments.get_patient(clinic_id, appointment.patient_id)
     notify_appointment_change(
@@ -421,7 +438,8 @@ async def check_in_appointment(
         action="appointment.checked_in",
         resource_type="appointment",
         resource_id=str(appointment.id),
-        details={"source": "receptionist_portal", "visit_id": str(visit.id), "staff_member_id": str(staff.id)},
+        details={"source": "receptionist_portal", "visit_id": str(visit.id), "staff_member_id": str(staff.id),
+                 **({"late_check_in": True, "previous_status": "no_show"} if late_check_in else {})},
     )
     context.db.commit()
     return {"appointment_id": appointment.id, "visit_id": visit.id,
@@ -429,7 +447,7 @@ async def check_in_appointment(
 
 
 @router.get("/waiting-room", response_model=list[WaitingRoomItem])
-async def get_waiting_room(
+def get_waiting_room(
     clinic_id: UUID,
     context: AuthContext = Depends(require_clinic_role("receptionist")),
 ):
@@ -459,9 +477,30 @@ async def get_waiting_room(
     ]
 
 
+def _has_waiting_room_access(clinic_id: UUID, user_id: UUID, claims: dict) -> bool:
+    """Blocking check, used on connect and re-run while the socket is open."""
+    with SessionLocal() as db:
+        profile = UserRepository(db).get(user_id)
+        clinic = ClinicRepository(db).get(clinic_id)
+        memberships = MembershipRepository(db).list_for_user(user_id)
+        has_access = bool(
+            profile and profile.is_active and profile.deleted_at is None
+            # Accounts with an authenticator must have completed it, as on every other route.
+            and mfa_satisfied(profile, claims)
+            and clinic and clinic.is_active
+        )
+        return has_access and (
+            profile.is_super_admin
+            or any(m.clinic_id == clinic_id and m.status == "active" and m.role in {"clinic_admin", "receptionist"} for m in memberships)
+        )
+
+
 @router.websocket("/waiting-room/live")
 async def live_waiting_room(websocket: WebSocket, clinic_id: UUID):
     await websocket.accept()
+    if not origin_allowed(websocket):
+        await websocket.close(code=4403, reason="Origin is not allowed.")
+        return
     token = websocket.cookies.get(ACCESS_COOKIE)
     if not token:
         await websocket.close(code=4401, reason="Authentication required.")
@@ -473,21 +512,12 @@ async def live_waiting_room(websocket: WebSocket, clinic_id: UUID):
         await websocket.close(code=4401, reason="Invalid or expired session.")
         return
 
-    with SessionLocal() as db:
-        profile = UserRepository(db).get(user_id)
-        clinic = ClinicRepository(db).get(clinic_id)
-        memberships = MembershipRepository(db).list_for_user(user_id)
-        has_access = bool(profile and profile.is_active and profile.deleted_at is None and clinic and clinic.is_active)
-        has_access = has_access and (
-            profile.is_super_admin
-            or any(m.clinic_id == clinic_id and m.status == "active" and m.role in {"clinic_admin", "receptionist"} for m in memberships)
-        )
-    if not has_access:
+    if not await asyncio.to_thread(_has_waiting_room_access, clinic_id, user_id, auth_user):
         await websocket.close(code=4403, reason="Receptionist or clinic admin access required.")
         return
 
-    last_payload = None
-    try:
+    async def stream() -> None:
+        last_payload = None
         while True:
             with SessionLocal() as db:
                 rows = VisitRepository(db).list_waiting_room(clinic_id)
@@ -519,12 +549,26 @@ async def live_waiting_room(websocket: WebSocket, clinic_id: UUID):
                         )
                     db.commit()
             await asyncio.sleep(1)
-    except WebSocketDisconnect:
-        return
+
+    streamer = asyncio.create_task(stream())
+    watcher = asyncio.create_task(
+        watch_session(websocket, auth_user, lambda: _has_waiting_room_access(clinic_id, user_id, auth_user))
+    )
+    try:
+        # Whichever ends first (client left, or session/access ended) stops the other.
+        await asyncio.wait({streamer, watcher}, return_when=asyncio.FIRST_COMPLETED)
+    finally:
+        for task in (streamer, watcher):
+            task.cancel()
+        for task in (streamer, watcher):
+            try:
+                await task
+            except (asyncio.CancelledError, Exception):
+                pass  # disconnect or close errors: the socket is finished either way
 
 
 @router.post("/visits/{visit_id}/move-to-room")
-async def move_visit_to_room(
+def move_visit_to_room(
     clinic_id: UUID,
     visit_id: UUID,
     context: AuthContext = Depends(require_clinic_role("receptionist")),

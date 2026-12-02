@@ -24,7 +24,7 @@ router = APIRouter(prefix="/auth/clinics/{clinic_id}", tags=["Clinic Access"])
 
 
 @router.get("/members")
-async def list_members(
+def list_members(
     clinic_id: UUID,
     context: AuthContext = Depends(require_clinic_role("clinic_admin")),
 ):
@@ -36,7 +36,7 @@ async def list_members(
 
 
 @router.get("/membership")
-async def get_my_membership(
+def get_my_membership(
     clinic_id: UUID,
     context: AuthContext = Depends(require_clinic_role(*MEMBER_ROLES, subscription_required=False)),
 ):
@@ -72,7 +72,7 @@ async def invite_member(
 
 
 @router.delete("/members/{user_id}")
-async def remove_member(
+def remove_member(
     clinic_id: UUID,
     user_id: UUID,
     body: DeleteUserRequest,
@@ -101,7 +101,7 @@ async def remove_member(
 
 
 @router.post("/members/{user_id}/restore")
-async def restore_member_account(
+def restore_member_account(
     clinic_id: UUID,
     user_id: UUID,
     body: DeleteUserRequest,

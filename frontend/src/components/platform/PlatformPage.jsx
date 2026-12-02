@@ -111,10 +111,10 @@ export function PlatformPage({ page, data, setSearch, search, notify, reload }) 
     <>
       <HeaderIntro
         eyebrow="PLATFORM ADMINISTRATION"
-        title={isClinics ? 'Clinic community' : 'People on CareFlow'}
+        title={isClinics ? 'Clinic community' : 'Users'}
         description={isClinics
           ? 'Review clinic workspaces, membership, and access.'
-          : 'Find people and review their platform access.'}
+          : 'Search users and review their clinic access.'}
       />
       <Panel
         title={page}
@@ -125,7 +125,7 @@ export function PlatformPage({ page, data, setSearch, search, notify, reload }) 
           <table>
             <thead>
               <tr>
-                {isClinics ? <><th>CLINIC</th><th>SLUG</th><th>CONTACT</th><th>STATUS</th><th /></> : <><th>PERSON</th><th>EMAIL</th><th>ROLE</th><th>STATUS</th><th /> </>}
+                {isClinics ? <><th>Clinic</th><th>Slug</th><th>Contact</th><th>Status</th><th /></> : <><th>Person</th><th>Email</th><th>Role</th><th>Status</th><th /> </>}
               </tr>
             </thead>
             <tbody>
@@ -157,7 +157,7 @@ export function PlatformPage({ page, data, setSearch, search, notify, reload }) 
           <section className="modal-card platform-detail-card" role="dialog" aria-modal="true" aria-labelledby="platform-detail-title">
             <div className="modal-header">
               <div>
-                <span className="eyebrow muted-eyebrow">{detail.kind === 'clinic' ? 'CLINIC WORKSPACE' : 'PLATFORM USER'}</span>
+                <span className="eyebrow muted-eyebrow">{detail.kind === 'clinic' ? 'Clinic workspace' : 'Platform user'}</span>
                 <h2 id="platform-detail-title">{detail.data?.name || detail.data?.profile?.full_name || (detailBusy ? 'Loading details…' : 'Details')}</h2>
               </div>
               <button className="icon-button" type="button" aria-label="Close details" disabled={detailBusy || actionBusy} onClick={closeDetail}><Icon name="close" /></button>
@@ -181,7 +181,7 @@ export function PlatformPage({ page, data, setSearch, search, notify, reload }) 
                 </div>
                 <Panel title="Clinic members" subtitle={`${detail.members?.length || 0} memberships`}>
                   <div className="table-wrap">
-                    <table><thead><tr><th>NAME</th><th>EMAIL</th><th>ROLE</th><th>STATUS</th></tr></thead>
+                    <table><thead><tr><th>Name</th><th>Email</th><th>Role</th><th>Status</th></tr></thead>
                       <tbody>{(detail.members || []).map((member) => <tr key={member.membership.id}><td>{member.profile.full_name || 'CareFlow user'}</td><td>{member.profile.email}</td><td>{pretty(member.membership.role)}</td><td><StatusBadge value={pretty(member.membership.status)} /></td></tr>)}</tbody>
                     </table>
                     {!detail.members?.length && <EmptyInline text="No clinic members found." />}
@@ -194,7 +194,7 @@ export function PlatformPage({ page, data, setSearch, search, notify, reload }) 
                 </div>
                 {clinicAction && <form className="platform-confirm-form" onSubmit={submitClinicAction}>
                   <strong>{clinicAction === 'delete' ? 'Confirm clinic deletion' : 'Confirm clinic restoration'}</strong>
-                  <p className="modal-copy">Type <b>{detail.data.name}</b> to confirm. {clinicAction === 'delete' ? 'This removes the clinic from active access; it can be restored later.' : 'This restores the clinic using its previous active status.'}</p>
+                  <p className="modal-copy">Type <b>{detail.data.name}</b> to confirm. {clinicAction === 'delete' ? 'Staff and patients lose access to this clinic. You can restore it later.' : 'Restores the clinic with its previous status and access.'}</p>
                   <input aria-label="Confirm clinic name" value={confirmName} onChange={(event) => setConfirmName(event.target.value)} required minLength={2} maxLength={150} />
                   {actionError && <div className="form-message">{actionError}</div>}
                   <div className="modal-actions"><Button quiet type="button" disabled={actionBusy} onClick={() => { setClinicAction(''); setConfirmName(''); setActionError(''); }}>Cancel</Button><button className={clinicAction === 'delete' ? 'button button-danger' : 'button button-primary'} disabled={actionBusy || confirmName.trim().toLocaleLowerCase() !== detail.data.name.trim().toLocaleLowerCase()}>{actionBusy ? 'Saving…' : clinicAction === 'delete' ? 'Delete clinic' : 'Restore clinic'}</button></div>
@@ -212,7 +212,7 @@ export function PlatformPage({ page, data, setSearch, search, notify, reload }) 
                   <div className="platform-detail-item"><span>Status</span><StatusBadge value={detail.data.profile.deleted_at ? 'Deleted' : detail.data.profile.is_active ? 'Active' : 'Inactive'} /></div>
                 </div>
                 <Panel title="Clinic memberships" subtitle={`${detail.data.memberships?.length || 0} memberships`}>
-                  <div className="table-wrap"><table><thead><tr><th>CLINIC</th><th>ROLE</th><th>STATUS</th></tr></thead>
+                  <div className="table-wrap"><table><thead><tr><th>Clinic</th><th>Role</th><th>Status</th></tr></thead>
                     <tbody>{(detail.data.memberships || []).map((membership) => <tr key={membership.id}><td>{membership.clinic?.name || membership.clinic_id}</td><td>{pretty(membership.role)}</td><td><StatusBadge value={pretty(membership.status)} /></td></tr>)}</tbody>
                   </table>{!detail.data.memberships?.length && <EmptyInline text="This user has no clinic memberships." />}</div>
                 </Panel>

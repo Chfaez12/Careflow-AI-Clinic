@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from 'react';
-import { Room, RoomEvent, Track } from 'livekit-client';
+import { DisconnectReason, Room, RoomEvent, Track } from 'livekit-client';
 import { Button, Panel } from '../shared/ui';
 import { request } from '../../lib/api';
 
@@ -130,7 +130,7 @@ export function PortalVoiceAssistant({ clinicId, setModal, notify }) {
           // when the speaker is interrupted, in which case the partial text matches
           // what was actually spoken.
           if (transcript) setTranscriptText(id, speaker, transcript, isFinal, true);
-          setStatusText('A transcript segment could not be displayed. The conversation can continue.');
+          setStatusText('Part of the transcript couldn’t be displayed. You can keep talking.');
         }
       });
       room.on(RoomEvent.DataReceived, (payload, participant, _kind, topic) => {
@@ -166,12 +166,15 @@ export function PortalVoiceAssistant({ clinicId, setModal, notify }) {
       room.on(RoomEvent.ParticipantConnected, participant => {
         if (participant.kind === 'agent') setStatusText('CareFlow is ready.');
       });
-      room.on(RoomEvent.Disconnected, () => {
+      room.on(RoomEvent.Disconnected, reason => {
         if (roomRef.current === room) {
           roomRef.current = null;
           setConnected(false);
           setMicrophoneEnabled(false);
-          setStatusText('Conversation disconnected. Send a message to reconnect.');
+          // The assistant closes the room itself after a long silence.
+          setStatusText(reason === DisconnectReason.ROOM_DELETED
+            ? 'The conversation ended after a period of silence. Send a message or tap Talk by voice to start again.'
+            : 'Conversation disconnected. Send a message to reconnect.');
         }
       });
       await room.connect(session.server_url, session.participant_token);
@@ -187,7 +190,7 @@ export function PortalVoiceAssistant({ clinicId, setModal, notify }) {
       roomRef.current = null;
       if (room) await room.disconnect().catch(() => {});
       setConnected(false);
-      setStatusText('Could not connect. Check the LiveKit configuration and try again.');
+      setStatusText('Couldn’t connect to the assistant. Try again in a moment.');
       throw error;
     } finally {
       connectionRef.current = null;
@@ -216,12 +219,12 @@ export function PortalVoiceAssistant({ clinicId, setModal, notify }) {
           });
           addTurn({ id: `${id}-reply`, role: 'assistant', text: result.response, action: result.action });
           if (result.urgency === 'emergency') notify('For an emergency, contact local emergency services now.');
-          setStatusText('Text chat is ready. Configure LiveKit to use real-time voice and shared agent context.');
+          setStatusText('Text chat is ready. Voice isn’t available right now.');
         } catch (fallbackError) {
-          addTurn({ id: `${id}-error`, role: 'assistant', text: fallbackError.message || 'Could not send that message. Please try again.' });
+          addTurn({ id: `${id}-error`, role: 'assistant', text: fallbackError.message || 'Couldn’t send your message. Try again.' });
         }
       } else {
-        addTurn({ id: `${id}-error`, role: 'assistant', text: error.message || 'Could not send that message. Please try again.' });
+        addTurn({ id: `${id}-error`, role: 'assistant', text: error.message || 'Couldn’t send your message. Try again.' });
       }
     } finally {
       setSending(false);
@@ -237,7 +240,7 @@ export function PortalVoiceAssistant({ clinicId, setModal, notify }) {
       setMicrophoneEnabled(enabled);
       setStatusText(enabled ? 'Microphone on. CareFlow is listening.' : 'Microphone off. You can continue by text.');
     } catch (error) {
-      notify(error.message || 'Could not start the voice conversation.');
+      notify(error.message || 'Couldn’t start voice. Check your microphone permission and try again.');
     }
   };
 
@@ -269,7 +272,7 @@ export function PortalVoiceAssistant({ clinicId, setModal, notify }) {
         <Button type="submit" disabled={!message.trim()||sending}>Send</Button>
       </form>
       <div className="voice-session-controls">
-        <label className="voice-consent"><input type="checkbox" checked={consent} disabled={microphoneEnabled} onChange={event=>setConsent(event.target.checked)}/><span>Allow audio streaming when I turn on the microphone.</span></label>
+        <label className="voice-consent"><input type="checkbox" checked={consent} disabled={microphoneEnabled} onChange={event=>setConsent(event.target.checked)}/><span>Stream my voice to the assistant when the microphone is on.</span></label>
         <Button type="button" quiet disabled={!consent||connecting} onClick={toggleMicrophone}>{microphoneEnabled?'Turn microphone off':'Talk by voice'}</Button>
         {connected&&<Button type="button" quiet onClick={endConversation}>End conversation</Button>}
       </div>

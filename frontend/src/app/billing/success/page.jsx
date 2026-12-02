@@ -30,7 +30,7 @@ export default function BillingSuccessPage() {
           writeSubscriptionCache(clinicId, subscription);
           if (['active', 'trialing'].includes(subscription.status)) {
             setState('active');
-            window.location.replace('/?page=Subscription&checkout=complete');
+            window.location.replace('/subscription');
             return;
           }
           setMessage(`Stripe reports the subscription as “${subscription.status}”. Waiting for confirmation…`);
@@ -45,7 +45,7 @@ export default function BillingSuccessPage() {
     return () => { cancelled = true; window.clearTimeout(timer); };
   }, [clinicId, retry]);
 
-  const returnUrl = '/?page=Subscription';
+  const returnUrl = '/subscription';
   return <main className="billing-return-page"><section className="billing-return-card">
     <div className={`billing-return-mark ${state==='active'?'success':''}`}>{state==='active'?'✓':'↻'}</div>
     <span className="eyebrow muted-eyebrow">STRIPE CHECKOUT</span>

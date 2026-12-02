@@ -87,7 +87,7 @@ def _build_pdf(lines: list[str]) -> bytes:
 
 
 @router.get("", response_model=list[AuditEventRead])
-async def list_audit_events(
+def list_audit_events(
     clinic_id: UUID,
     patient_id: UUID | None = None,
     actor_user_id: UUID | None = None,
@@ -125,7 +125,7 @@ async def list_audit_events(
 
 
 @router.get("/patients/{patient_id}/export.csv", response_class=StreamingResponse)
-async def export_patient_audit_csv(
+def export_patient_audit_csv(
     clinic_id: UUID,
     patient_id: UUID,
     context: AuthContext = Depends(require_clinic_role("clinic_admin")),
@@ -157,7 +157,7 @@ async def export_patient_audit_csv(
 
 
 @router.get("/patients/{patient_id}/export.pdf", response_class=StreamingResponse)
-async def export_patient_audit_pdf(
+def export_patient_audit_pdf(
     clinic_id: UUID,
     patient_id: UUID,
     context: AuthContext = Depends(require_clinic_role("clinic_admin")),

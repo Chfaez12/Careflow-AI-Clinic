@@ -143,7 +143,7 @@ async def create_checkout_session(
 
 
 @router.get("/{clinic_id}")
-async def get_subscription(
+def get_subscription(
     clinic_id: UUID,
     context: AuthContext = Depends(require_clinic_role(
         "clinic_admin", "doctor", "nurse", "receptionist", "billing_staff", "patient",

@@ -48,7 +48,7 @@ def _assigned_patient_ids(clinic_id: UUID, context: AuthContext) -> list[UUID] |
 
 
 @router.get("/inbox", response_model=list[PortalMessageRead])
-async def get_message_inbox(
+def get_message_inbox(
     clinic_id: UUID,
     pending_only: bool = Query(default=True),
     context: AuthContext = Depends(require_clinic_role(*STAFF_MESSAGE_ROLES)),
@@ -199,7 +199,7 @@ async def reply_to_patient_message(
 
 
 @router.get("/patients/{patient_id}/conversation", response_model=list[PortalMessageRead])
-async def get_patient_message_conversation(
+def get_patient_message_conversation(
     clinic_id: UUID,
     patient_id: UUID,
     context: AuthContext = Depends(require_clinic_role(*STAFF_MESSAGE_ROLES)),
@@ -253,7 +253,7 @@ async def get_patient_message_conversation(
 
 
 @router.get("/{message_id}/thread", response_model=StaffMessageThread)
-async def get_staff_message_thread(
+def get_staff_message_thread(
     clinic_id: UUID,
     message_id: UUID,
     context: AuthContext = Depends(require_clinic_role(*STAFF_MESSAGE_ROLES)),
@@ -287,7 +287,7 @@ async def get_staff_message_thread(
 
 
 @router.get("/internal/{staff_member_id}", response_model=list[InternalMessageRead])
-async def get_internal_conversation(
+def get_internal_conversation(
     clinic_id: UUID,
     staff_member_id: UUID,
     context: AuthContext = Depends(require_clinic_role(*INTERNAL_MESSAGE_ROLES)),
@@ -320,7 +320,7 @@ async def get_internal_conversation(
 
 
 @router.get("/internal-recipients")
-async def list_internal_recipients(
+def list_internal_recipients(
     clinic_id: UUID,
     context: AuthContext = Depends(require_clinic_role(*INTERNAL_MESSAGE_ROLES)),
 ):

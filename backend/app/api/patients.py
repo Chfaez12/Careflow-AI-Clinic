@@ -54,7 +54,7 @@ def _require_patient_scope(clinic_id: UUID, patient_id: UUID, context: AuthConte
 
 
 @router.get("", response_model=PatientList)
-async def list_patients(
+def list_patients(
     clinic_id: UUID,
     search: str | None = Query(default=None, max_length=150),
     limit: int = Query(default=50, ge=1, le=200),
@@ -83,7 +83,7 @@ async def list_patients(
 
 
 @router.post("", response_model=PatientRead, status_code=status.HTTP_201_CREATED)
-async def create_patient(
+def create_patient(
     clinic_id: UUID,
     body: PatientCreate,
     context: AuthContext = Depends(require_clinic_role(*PATIENT_ROLES)),
@@ -117,7 +117,7 @@ async def create_patient(
 
 
 @router.get("/{patient_id}", response_model=PatientRead)
-async def get_patient(
+def get_patient(
     clinic_id: UUID,
     patient_id: UUID,
     context: AuthContext = Depends(require_clinic_role(*PATIENT_ROLES)),
@@ -138,7 +138,7 @@ async def get_patient(
 
 
 @router.patch("/{patient_id}", response_model=PatientRead)
-async def update_patient(
+def update_patient(
     clinic_id: UUID,
     patient_id: UUID,
     body: PatientUpdate,
@@ -167,7 +167,7 @@ async def update_patient(
 
 
 @router.get("/{patient_id}/timeline", response_model=PatientTimelineRead)
-async def get_patient_timeline(
+def get_patient_timeline(
     clinic_id: UUID,
     patient_id: UUID,
     from_at: datetime | None = Query(default=None),

@@ -20,7 +20,7 @@ router = APIRouter(prefix="/auth/clinics/{clinic_id}/care-team/assignments", tag
 
 
 @router.get("")
-async def list_staff_assignments(
+def list_staff_assignments(
     clinic_id: UUID,
     patient_id: UUID | None = None,
     context: AuthContext = Depends(require_clinic_role("receptionist")),
@@ -44,7 +44,7 @@ async def list_staff_assignments(
 
 
 @router.post("", status_code=status.HTTP_201_CREATED)
-async def assign_staff_to_patient(
+def assign_staff_to_patient(
     clinic_id: UUID,
     body: CareTeamAssignmentCreate,
     context: AuthContext = Depends(require_clinic_role("receptionist")),
@@ -105,7 +105,7 @@ async def assign_staff_to_patient(
 
 
 @router.delete("/{assignment_id}", status_code=status.HTTP_204_NO_CONTENT)
-async def remove_staff_assignment(
+def remove_staff_assignment(
     clinic_id: UUID,
     assignment_id: UUID,
     context: AuthContext = Depends(require_clinic_role("receptionist")),

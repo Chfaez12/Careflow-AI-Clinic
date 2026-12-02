@@ -2,16 +2,15 @@ from dataclasses import dataclass
 from uuid import UUID
 
 from fastapi import Cookie, Depends, HTTPException, status
+from fastapi.concurrency import run_in_threadpool
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from sqlalchemy.orm import Session
 
 from app.db import get_db
+from app.models.clinic import Clinic
 from app.models.clinic_membership import ClinicMembership
+from app.models.clinic_subscription import ClinicSubscription
 from app.models.user import UserProfile
-from app.repositories.clinics import ClinicRepository
-from app.repositories.memberships import MembershipRepository
-from app.repositories.users import UserRepository
-from app.repositories.subscriptions import SubscriptionRepository
 from app.services.auth_service import get_supabase_user
 
 
@@ -63,7 +62,22 @@ async def _resolve_context(credentials, access_cookie, db, *, enforce_mfa: bool)
     except (KeyError, ValueError) as exc:
         raise HTTPException(status_code=401, detail="Invalid authenticated user.") from exc
 
-    profile = UserRepository(db).get(user_id)
+    # The database calls below are blocking. Run them in the worker thread pool so one
+    # slow query does not stall every other request on the event loop.
+    return await run_in_threadpool(
+        _load_context, db, user_id, auth_user, access_token, enforce_mfa
+    )
+
+
+def _load_context(db, user_id: UUID, auth_user: dict, access_token: str, enforce_mfa: bool) -> AuthContext:
+    # One query for the profile and all of its memberships (previously two round trips).
+    rows = (
+        db.query(UserProfile, ClinicMembership)
+        .outerjoin(ClinicMembership, ClinicMembership.user_id == UserProfile.id)
+        .filter(UserProfile.id == user_id)
+        .all()
+    )
+    profile = rows[0][0] if rows else None
     if profile is None:
         raise HTTPException(status_code=403, detail="CareFlow account is not provisioned.")
     if profile.deleted_at is not None:
@@ -76,7 +90,7 @@ async def _resolve_context(credentials, access_cookie, db, *, enforce_mfa: bool)
             detail={"code": "mfa_required", "message": "Verify your authenticator code to continue."},
         )
 
-    memberships = MembershipRepository(db).list_for_user(user_id)
+    memberships = [membership for _, membership in rows if membership is not None]
     return AuthContext(
         user=profile,
         memberships=memberships,
@@ -92,14 +106,21 @@ def require_platform_admin(context: AuthContext = Depends(get_current_context)) 
 
 
 def require_clinic_role(*roles: str, subscription_required: bool = True):
-    async def dependency(
+    def dependency(
         clinic_id: UUID,
         context: AuthContext = Depends(get_current_context),
     ) -> AuthContext:
         if context.user.is_super_admin:
             return context
 
-        clinic = ClinicRepository(context.db).get(clinic_id)
+        # One query for the clinic and its subscription (previously two round trips).
+        row = (
+            context.db.query(Clinic, ClinicSubscription)
+            .outerjoin(ClinicSubscription, ClinicSubscription.clinic_id == Clinic.id)
+            .filter(Clinic.id == clinic_id)
+            .one_or_none()
+        )
+        clinic, subscription = row if row is not None else (None, None)
         if clinic is None or not clinic.is_active:
             raise HTTPException(status_code=404, detail="Clinic not found or inactive.")
 
@@ -113,7 +134,6 @@ def require_clinic_role(*roles: str, subscription_required: bool = True):
         if membership is None or membership.role not in roles:
             raise HTTPException(status_code=403, detail="You do not have access to this clinic action.")
         if subscription_required:
-            subscription = SubscriptionRepository(context.db).get_for_clinic(clinic_id)
             if subscription is None or subscription.status not in {"active", "trialing"}:
                 raise HTTPException(
                     status_code=402,

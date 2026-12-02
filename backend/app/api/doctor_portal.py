@@ -1,5 +1,7 @@
 """Doctor dashboard, patient chart, visit, note and order APIs."""
 
+import json
+import logging
 from datetime import date, datetime, time, timedelta, timezone
 from uuid import UUID
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
@@ -7,50 +9,56 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy.exc import IntegrityError
 
+from app.core.config import settings
 from app.dependencies.auth import AuthContext, require_clinic_role
 from app.models.allergy import Allergy
-from app.models.ai_suggestion import AISuggestion
 from app.models.clinical_note import ClinicalNote
 from app.models.doctor_availability import DoctorAvailability
 from app.models.medical_condition import MedicalCondition
 from app.models.medication import Medication
 from app.models.order import Order
 from app.models.outbox_event import OutboxEvent
+from app.models.visit import Visit
+from app.models.visit_scribe_session import VisitScribeSession
+from app.repositories.appointments import AppointmentRepository
 from app.repositories.audit_events import AuditEventRepository
-from app.repositories.clinics import ClinicRepository
 from app.repositories.clinic_setup import ClinicSetupRepository
+from app.repositories.clinics import ClinicRepository
 from app.repositories.doctor_portal import DoctorPortalRepository
 from app.repositories.patient_portal import PatientPortalRepository
-from app.repositories.appointments import AppointmentRepository
 from app.repositories.staff_members import StaffMemberRepository
+from app.schemas.clinic_setup import DoctorAvailabilityCreate, DoctorAvailabilityRead
 from app.schemas.doctor_portal import (
     AISuggestionRead,
     AllergyCreate,
     AllergyUpdate,
     ConditionCreate,
     ConditionUpdate,
-    DraftNoteRequest,
     LabOrderCreate,
-    NoteCreate,
     NoteAmendmentCreate,
+    NoteCreate,
     NoteRead,
     NoteUpdate,
-    OrderSignRequest,
     OrderDraftUpdate,
     OrderRead,
+    OrderSignRequest,
     PrescriptionCreate,
     SuggestionDecision,
     VisitConsentRequest,
     VisitUpdate,
 )
-from app.schemas.clinic_setup import DoctorAvailabilityCreate, DoctorAvailabilityRead
 from app.schemas.previsit_summary import PrevisitSummaryRead
-from app.services.previsit_summary_service import build_previsit_summary
+from app.schemas.visit_scribe import (
+    ScribeSessionRead,
+    ScribeStatusRead,
+    TranscriptSegmentRead,
+)
 from app.services.medication_safety import record_match_warnings
 from app.services.notification_service import notify_users, patient_user
-
+from app.services.previsit_summary_service import build_previsit_summary
 
 router = APIRouter(prefix="/auth/clinics/{clinic_id}/doctor", tags=["Doctor Portal"])
+logger = logging.getLogger(__name__)
 
 
 def _doctor_staff(clinic_id: UUID, context: AuthContext):
@@ -109,7 +117,7 @@ def _audit(context: AuthContext, clinic_id: UUID, patient_id: UUID, action: str,
 
 
 @router.get("/clinic-hours")
-async def get_doctor_clinic_hours(
+def get_doctor_clinic_hours(
     clinic_id: UUID,
     context: AuthContext = Depends(require_clinic_role("doctor")),
 ):
@@ -121,7 +129,7 @@ async def get_doctor_clinic_hours(
 
 
 @router.get("/availability", response_model=list[DoctorAvailabilityRead])
-async def list_own_doctor_availability(
+def list_own_doctor_availability(
     clinic_id: UUID,
     context: AuthContext = Depends(require_clinic_role("doctor")),
 ):
@@ -130,7 +138,7 @@ async def list_own_doctor_availability(
 
 
 @router.post("/availability", response_model=DoctorAvailabilityRead, status_code=status.HTTP_201_CREATED)
-async def create_own_doctor_availability(
+def create_own_doctor_availability(
     clinic_id: UUID,
     body: DoctorAvailabilityCreate,
     context: AuthContext = Depends(require_clinic_role("doctor")),
@@ -184,7 +192,7 @@ async def create_own_doctor_availability(
 
 
 @router.delete("/availability/{availability_id}", status_code=status.HTTP_204_NO_CONTENT)
-async def deactivate_own_doctor_availability(
+def deactivate_own_doctor_availability(
     clinic_id: UUID,
     availability_id: UUID,
     context: AuthContext = Depends(require_clinic_role("doctor")),
@@ -207,7 +215,7 @@ async def deactivate_own_doctor_availability(
 
 
 @router.get("/dashboard")
-async def doctor_dashboard(
+def doctor_dashboard(
     clinic_id: UUID,
     day: date | None = Query(default=None),
     context: AuthContext = Depends(require_clinic_role("doctor")),
@@ -254,7 +262,7 @@ async def doctor_dashboard(
 
 
 @router.get("/patients")
-async def list_doctor_patients(
+def list_doctor_patients(
     clinic_id: UUID,
     search: str | None = Query(default=None, max_length=200),
     limit: int = Query(default=50, ge=1, le=200),
@@ -274,7 +282,7 @@ async def list_doctor_patients(
 
 
 @router.get("/patients/{patient_id}/chart")
-async def get_patient_chart(
+def get_patient_chart(
     clinic_id: UUID,
     patient_id: UUID,
     context: AuthContext = Depends(require_clinic_role("doctor")),
@@ -300,7 +308,7 @@ async def get_patient_chart(
 
 
 @router.get("/appointments")
-async def list_doctor_appointments(
+def list_doctor_appointments(
     clinic_id: UUID,
     day: date | None = Query(default=None),
     view: str = Query(default="upcoming", pattern="^(all|upcoming|completed|previous)$"),
@@ -326,7 +334,7 @@ async def list_doctor_appointments(
 
 
 @router.get("/appointments/{appointment_id}/previsit-summary", response_model=PrevisitSummaryRead)
-async def get_previsit_summary(
+def get_previsit_summary(
     clinic_id: UUID,
     appointment_id: UUID,
     context: AuthContext = Depends(require_clinic_role("doctor")),
@@ -347,7 +355,7 @@ async def get_previsit_summary(
 
 
 @router.get("/visits/{visit_id}")
-async def get_doctor_visit(clinic_id: UUID, visit_id: UUID, context: AuthContext = Depends(require_clinic_role("doctor"))):
+def get_doctor_visit(clinic_id: UUID, visit_id: UUID, context: AuthContext = Depends(require_clinic_role("doctor"))):
     staff = _doctor_staff(clinic_id, context)
     repository = DoctorPortalRepository(context.db)
     visit = _require_visit_access(repository, clinic_id, visit_id, staff.id)
@@ -364,7 +372,7 @@ async def get_doctor_visit(clinic_id: UUID, visit_id: UUID, context: AuthContext
 
 
 @router.post("/visits/{visit_id}/start")
-async def start_visit(clinic_id: UUID, visit_id: UUID, context: AuthContext = Depends(require_clinic_role("doctor"))):
+def start_visit(clinic_id: UUID, visit_id: UUID, context: AuthContext = Depends(require_clinic_role("doctor"))):
     staff = _doctor_staff(clinic_id, context)
     repository = DoctorPortalRepository(context.db)
     visit = _require_visit_access(repository, clinic_id, visit_id, staff.id, for_update=True)
@@ -394,7 +402,7 @@ async def start_visit(clinic_id: UUID, visit_id: UUID, context: AuthContext = De
 
 
 @router.patch("/visits/{visit_id}")
-async def update_doctor_visit(clinic_id: UUID, visit_id: UUID, body: VisitUpdate, context: AuthContext = Depends(require_clinic_role("doctor"))):
+def update_doctor_visit(clinic_id: UUID, visit_id: UUID, body: VisitUpdate, context: AuthContext = Depends(require_clinic_role("doctor"))):
     staff = _doctor_staff(clinic_id, context)
     repository = DoctorPortalRepository(context.db)
     visit = _require_visit_access(repository, clinic_id, visit_id, staff.id, for_update=True)
@@ -411,7 +419,7 @@ async def update_doctor_visit(clinic_id: UUID, visit_id: UUID, body: VisitUpdate
 
 
 @router.post("/patients/{patient_id}/allergies", status_code=status.HTTP_201_CREATED)
-async def add_patient_allergy(clinic_id: UUID, patient_id: UUID, body: AllergyCreate, context: AuthContext = Depends(require_clinic_role("doctor"))):
+def add_patient_allergy(clinic_id: UUID, patient_id: UUID, body: AllergyCreate, context: AuthContext = Depends(require_clinic_role("doctor"))):
     staff = _doctor_staff(clinic_id, context)
     repository = DoctorPortalRepository(context.db)
     _require_patient_access(repository, clinic_id, patient_id, staff.id)
@@ -426,7 +434,7 @@ async def add_patient_allergy(clinic_id: UUID, patient_id: UUID, body: AllergyCr
 
 
 @router.patch("/allergies/{allergy_id}")
-async def update_patient_allergy(clinic_id: UUID, allergy_id: UUID, body: AllergyUpdate, context: AuthContext = Depends(require_clinic_role("doctor"))):
+def update_patient_allergy(clinic_id: UUID, allergy_id: UUID, body: AllergyUpdate, context: AuthContext = Depends(require_clinic_role("doctor"))):
     staff = _doctor_staff(clinic_id, context)
     repository = DoctorPortalRepository(context.db)
     allergy = repository.get_allergy(clinic_id, allergy_id)
@@ -445,7 +453,7 @@ async def update_patient_allergy(clinic_id: UUID, allergy_id: UUID, body: Allerg
 
 
 @router.post("/patients/{patient_id}/conditions", status_code=status.HTTP_201_CREATED)
-async def add_patient_condition(clinic_id: UUID, patient_id: UUID, body: ConditionCreate, context: AuthContext = Depends(require_clinic_role("doctor"))):
+def add_patient_condition(clinic_id: UUID, patient_id: UUID, body: ConditionCreate, context: AuthContext = Depends(require_clinic_role("doctor"))):
     staff = _doctor_staff(clinic_id, context)
     repository = DoctorPortalRepository(context.db)
     _require_patient_access(repository, clinic_id, patient_id, staff.id)
@@ -461,7 +469,7 @@ async def add_patient_condition(clinic_id: UUID, patient_id: UUID, body: Conditi
 
 
 @router.patch("/conditions/{condition_id}")
-async def update_patient_condition(clinic_id: UUID, condition_id: UUID, body: ConditionUpdate, context: AuthContext = Depends(require_clinic_role("doctor"))):
+def update_patient_condition(clinic_id: UUID, condition_id: UUID, body: ConditionUpdate, context: AuthContext = Depends(require_clinic_role("doctor"))):
     staff = _doctor_staff(clinic_id, context)
     repository = DoctorPortalRepository(context.db)
     condition = repository.get_condition(clinic_id, condition_id)
@@ -489,6 +497,25 @@ async def record_visit_consent(clinic_id: UUID, visit_id: UUID, body: VisitConse
     staff = _doctor_staff(clinic_id, context)
     repository = DoctorPortalRepository(context.db)
     visit = _require_visit_access(repository, clinic_id, visit_id, staff.id, for_update=True)
+    if not body.consent_given:
+        active_scribe = repository.get_scribe_session_for_visit(clinic_id, visit.id)
+        if active_scribe is not None and active_scribe.status == "active":
+            if not all((settings.scribe_livekit_url, settings.scribe_livekit_api_key, settings.scribe_livekit_api_secret)):
+                raise HTTPException(status_code=503, detail="Could not stop the active scribe session to revoke consent.")
+            try:
+                from livekit import api
+
+                async with api.LiveKitAPI(
+                    settings.scribe_livekit_url,
+                    settings.scribe_livekit_api_key,
+                    settings.scribe_livekit_api_secret.get_secret_value(),
+                ) as livekit:
+                    await livekit.room.delete_room(api.DeleteRoomRequest(room=active_scribe.room_name))
+            except Exception as exc:
+                logger.warning("Could not stop scribe while revoking consent (%s)", type(exc).__name__)
+                raise HTTPException(status_code=503, detail="Could not stop the active scribe session. Retry consent revocation.") from exc
+            active_scribe.status = "ended"
+            active_scribe.ended_at = datetime.now(timezone.utc)
     visit.recording_consent = body.consent_given
     visit.recording_consent_at = datetime.now(timezone.utc)
     _audit(context, clinic_id, visit.patient_id, "visit.recording_consent.recorded", "visit", visit.id,
@@ -498,8 +525,203 @@ async def record_visit_consent(clinic_id: UUID, visit_id: UUID, body: VisitConse
             "recorded_at": visit.recording_consent_at}
 
 
+@router.post("/visits/{visit_id}/scribe/session", response_model=ScribeSessionRead, status_code=status.HTTP_201_CREATED)
+async def start_visit_scribe_session(
+    clinic_id: UUID,
+    visit_id: UUID,
+    context: AuthContext = Depends(require_clinic_role("doctor")),
+):
+    """Start or reconnect the visit's consent-gated LiveKit transcription session."""
+    staff = _doctor_staff(clinic_id, context)
+    repository = DoctorPortalRepository(context.db)
+    visit = _require_visit_access(repository, clinic_id, visit_id, staff.id, for_update=True)
+    if visit.status.casefold() != "in_progress":
+        raise HTTPException(status_code=409, detail="Start the consultation before starting the scribe.")
+    if not visit.recording_consent or visit.recording_consent_at is None:
+        raise HTTPException(status_code=409, detail="Record the patient's recording consent before starting the scribe.")
+
+    required = (
+        settings.scribe_livekit_url,
+        settings.scribe_livekit_api_key,
+        settings.scribe_livekit_api_secret,
+        settings.scribe_ingest_token,
+    )
+    if not all(required):
+        raise HTTPException(status_code=503, detail="The doctor scribe is not configured on the backend.")
+
+    scribe = repository.get_scribe_session_for_visit(clinic_id, visit.id)
+    created = False
+    if scribe is None:
+        room_name = f"careflow-scribe-{visit.id}"
+        scribe = VisitScribeSession(
+            clinic_id=clinic_id,
+            visit_id=visit.id,
+            clinician_staff_id=staff.id,
+            room_name=room_name,
+            status="active",
+            consent_recorded_at=visit.recording_consent_at,
+        )
+        repository.add(scribe)
+        try:
+            context.db.commit()
+            context.db.refresh(scribe)
+            created = True
+        except IntegrityError:
+            context.db.rollback()
+            scribe = repository.get_scribe_session_for_visit(clinic_id, visit.id)
+            if scribe is None:
+                raise HTTPException(status_code=409, detail="A scribe session could not be created. Please retry.")
+
+    if scribe.status != "active":
+        raise HTTPException(status_code=409, detail=f"This visit's scribe session is {scribe.status}.")
+    if scribe.clinician_staff_id != staff.id:
+        raise HTTPException(status_code=403, detail="This scribe session belongs to another doctor.")
+
+    try:
+        from livekit import api
+
+        secret = settings.scribe_livekit_api_secret.get_secret_value()
+        token = (
+            api.AccessToken(settings.scribe_livekit_api_key, secret)
+            .with_identity(f"doctor-{staff.id}")
+            .with_name("CareFlow doctor")
+            .with_ttl(timedelta(minutes=15))
+            .with_grants(api.VideoGrants(
+                room_join=True,
+                room=scribe.room_name,
+                can_publish=True,
+                can_publish_sources=["microphone"],
+                can_publish_data=False,
+                # Needed so the browser receives the agent's live transcript text stream.
+                # The silent scribe agent publishes no audio, so nothing else is subscribed.
+                can_subscribe=True,
+            ))
+            .to_jwt()
+        )
+        if created:
+            metadata = json.dumps({
+                "scribe_session_id": str(scribe.id),
+                "clinic_id": str(clinic_id),
+                "visit_id": str(visit.id),
+            })
+            async with api.LiveKitAPI(
+                settings.scribe_livekit_url,
+                settings.scribe_livekit_api_key,
+                secret,
+            ) as livekit:
+                dispatch = api.CreateAgentDispatchRequest(
+                    agent_name=settings.scribe_livekit_agent_name,
+                    room=scribe.room_name,
+                    metadata=metadata,
+                    **({"deployment": settings.scribe_livekit_agent_deployment}
+                       if settings.scribe_livekit_agent_deployment else {}),
+                )
+                await livekit.agent_dispatch.create_dispatch(dispatch)
+    except Exception as exc:
+        logger.warning("Could not start visit scribe (%s)", type(exc).__name__)
+        if created:
+            scribe.status = "failed"
+            scribe.ended_at = datetime.now(timezone.utc)
+            context.db.commit()
+        raise HTTPException(status_code=503, detail="Could not start the visit scribe. Please retry or contact support.") from exc
+
+    return ScribeSessionRead(
+        session_id=scribe.id,
+        visit_id=visit.id,
+        room_name=scribe.room_name,
+        server_url=settings.scribe_livekit_url,
+        participant_token=token,
+        status=scribe.status,
+        started_at=scribe.started_at,
+        consent_recorded_at=scribe.consent_recorded_at,
+    )
+
+
+@router.get("/visits/{visit_id}/scribe/session", response_model=ScribeStatusRead)
+def get_visit_scribe_status(
+    clinic_id: UUID,
+    visit_id: UUID,
+    context: AuthContext = Depends(require_clinic_role("doctor")),
+):
+    staff = _doctor_staff(clinic_id, context)
+    repository = DoctorPortalRepository(context.db)
+    _require_visit_access(repository, clinic_id, visit_id, staff.id)
+    scribe = repository.get_scribe_session_for_visit(clinic_id, visit_id)
+    if scribe is None:
+        raise HTTPException(status_code=404, detail="No scribe session exists for this visit.")
+    return ScribeStatusRead(
+        session_id=scribe.id,
+        visit_id=scribe.visit_id,
+        status=scribe.status,
+        draft_generation_status=scribe.draft_generation_status,
+        started_at=scribe.started_at,
+        ended_at=scribe.ended_at,
+    )
+
+
+@router.get("/visits/{visit_id}/scribe/transcript", response_model=list[TranscriptSegmentRead])
+def get_visit_scribe_transcript(
+    clinic_id: UUID,
+    visit_id: UUID,
+    context: AuthContext = Depends(require_clinic_role("doctor")),
+):
+    staff = _doctor_staff(clinic_id, context)
+    repository = DoctorPortalRepository(context.db)
+    visit = _require_visit_access(repository, clinic_id, visit_id, staff.id)
+    scribe = repository.get_scribe_session_for_visit(clinic_id, visit.id)
+    if scribe is None:
+        raise HTTPException(status_code=404, detail="No scribe session exists for this visit.")
+    _audit(context, clinic_id, visit.patient_id, "visit.transcript.read_by_doctor", "visit_scribe_session", scribe.id)
+    context.db.commit()
+    return repository.list_transcript_segments(clinic_id, visit.id, scribe.id)
+
+
+@router.post("/visits/{visit_id}/scribe/stop", response_model=ScribeStatusRead)
+async def stop_visit_scribe_session(
+    clinic_id: UUID,
+    visit_id: UUID,
+    context: AuthContext = Depends(require_clinic_role("doctor")),
+):
+    staff = _doctor_staff(clinic_id, context)
+    repository = DoctorPortalRepository(context.db)
+    visit = _require_visit_access(repository, clinic_id, visit_id, staff.id, for_update=True)
+    scribe = repository.get_scribe_session_for_visit(clinic_id, visit.id)
+    if scribe is None:
+        raise HTTPException(status_code=404, detail="No scribe session exists for this visit.")
+    if scribe.clinician_staff_id != staff.id:
+        raise HTTPException(status_code=403, detail="This scribe session belongs to another doctor.")
+    if scribe.status == "active":
+        if not all((settings.scribe_livekit_url, settings.scribe_livekit_api_key, settings.scribe_livekit_api_secret)):
+            raise HTTPException(status_code=503, detail="The doctor scribe is not configured on the backend.")
+        try:
+            from livekit import api
+
+            async with api.LiveKitAPI(
+                settings.scribe_livekit_url,
+                settings.scribe_livekit_api_key,
+                settings.scribe_livekit_api_secret.get_secret_value(),
+            ) as livekit:
+                await livekit.room.delete_room(api.DeleteRoomRequest(room=scribe.room_name))
+        except Exception as exc:
+            logger.warning("Could not close visit scribe room (%s)", type(exc).__name__)
+            raise HTTPException(status_code=503, detail="Could not stop the scribe session. Please retry.") from exc
+        scribe.status = "ended"
+        scribe.ended_at = datetime.now(timezone.utc)
+        _audit(context, clinic_id, visit.patient_id, "visit.scribe.stopped", "visit_scribe_session", scribe.id)
+        context.db.commit()
+        context.db.refresh(scribe)
+    return ScribeStatusRead(
+        session_id=scribe.id,
+        visit_id=scribe.visit_id,
+        status=scribe.status,
+        draft_generation_status=scribe.draft_generation_status,
+        started_at=scribe.started_at,
+        ended_at=scribe.ended_at,
+    )
+
+
 @router.get("/visits/{visit_id}/notes", response_model=list[NoteRead])
-async def list_visit_notes(clinic_id: UUID, visit_id: UUID, context: AuthContext = Depends(require_clinic_role("doctor"))):
+def list_visit_notes(clinic_id: UUID, visit_id: UUID, context: AuthContext = Depends(require_clinic_role("doctor"))):
     staff = _doctor_staff(clinic_id, context)
     repository = DoctorPortalRepository(context.db)
     visit = _require_visit_access(repository, clinic_id, visit_id, staff.id)
@@ -509,7 +731,7 @@ async def list_visit_notes(clinic_id: UUID, visit_id: UUID, context: AuthContext
 
 
 @router.post("/visits/{visit_id}/notes", response_model=NoteRead, status_code=status.HTTP_201_CREATED)
-async def create_visit_note(clinic_id: UUID, visit_id: UUID, body: NoteCreate, context: AuthContext = Depends(require_clinic_role("doctor"))):
+def create_visit_note(clinic_id: UUID, visit_id: UUID, body: NoteCreate, context: AuthContext = Depends(require_clinic_role("doctor"))):
     staff = _doctor_staff(clinic_id, context)
     repository = DoctorPortalRepository(context.db)
     visit = _require_visit_access(repository, clinic_id, visit_id, staff.id, for_update=True)
@@ -526,7 +748,7 @@ async def create_visit_note(clinic_id: UUID, visit_id: UUID, body: NoteCreate, c
 
 
 @router.patch("/notes/{note_id}", response_model=NoteRead)
-async def update_doctor_note(clinic_id: UUID, note_id: UUID, body: NoteUpdate, context: AuthContext = Depends(require_clinic_role("doctor"))):
+def update_doctor_note(clinic_id: UUID, note_id: UUID, body: NoteUpdate, context: AuthContext = Depends(require_clinic_role("doctor"))):
     staff = _doctor_staff(clinic_id, context)
     repository = DoctorPortalRepository(context.db)
     note = repository.get_note(clinic_id, note_id)
@@ -543,7 +765,7 @@ async def update_doctor_note(clinic_id: UUID, note_id: UUID, body: NoteUpdate, c
 
 
 @router.post("/notes/{note_id}/amendments", response_model=NoteRead, status_code=status.HTTP_201_CREATED)
-async def create_note_amendment(
+def create_note_amendment(
     clinic_id: UUID,
     note_id: UUID,
     body: NoteAmendmentCreate,
@@ -578,7 +800,7 @@ async def create_note_amendment(
 
 
 @router.post("/notes/{note_id}/sign", response_model=NoteRead)
-async def sign_doctor_note(clinic_id: UUID, note_id: UUID, context: AuthContext = Depends(require_clinic_role("doctor"))):
+def sign_doctor_note(clinic_id: UUID, note_id: UUID, context: AuthContext = Depends(require_clinic_role("doctor"))):
     staff = _doctor_staff(clinic_id, context)
     repository = DoctorPortalRepository(context.db)
     note = repository.get_note(clinic_id, note_id)
@@ -609,7 +831,7 @@ async def sign_doctor_note(clinic_id: UUID, note_id: UUID, context: AuthContext 
 
 
 @router.post("/visits/{visit_id}/prescriptions", response_model=OrderRead, status_code=status.HTTP_201_CREATED)
-async def create_prescription(clinic_id: UUID, visit_id: UUID, body: PrescriptionCreate, context: AuthContext = Depends(require_clinic_role("doctor"))):
+def create_prescription(clinic_id: UUID, visit_id: UUID, body: PrescriptionCreate, context: AuthContext = Depends(require_clinic_role("doctor"))):
     staff = _doctor_staff(clinic_id, context)
     repository = DoctorPortalRepository(context.db)
     visit = _require_visit_access(repository, clinic_id, visit_id, staff.id, for_update=True)
@@ -625,7 +847,7 @@ async def create_prescription(clinic_id: UUID, visit_id: UUID, body: Prescriptio
 
 
 @router.post("/visits/{visit_id}/prescriptions/check")
-async def check_prescription_record_matches(
+def check_prescription_record_matches(
     clinic_id: UUID,
     visit_id: UUID,
     body: PrescriptionCreate,
@@ -657,7 +879,7 @@ async def check_prescription_record_matches(
 
 
 @router.post("/visits/{visit_id}/lab-orders", response_model=OrderRead, status_code=status.HTTP_201_CREATED)
-async def create_lab_order(clinic_id: UUID, visit_id: UUID, body: LabOrderCreate, context: AuthContext = Depends(require_clinic_role("doctor"))):
+def create_lab_order(clinic_id: UUID, visit_id: UUID, body: LabOrderCreate, context: AuthContext = Depends(require_clinic_role("doctor"))):
     staff = _doctor_staff(clinic_id, context)
     repository = DoctorPortalRepository(context.db)
     visit = _require_visit_access(repository, clinic_id, visit_id, staff.id, for_update=True)
@@ -673,7 +895,7 @@ async def create_lab_order(clinic_id: UUID, visit_id: UUID, body: LabOrderCreate
 
 
 @router.post("/orders/{order_id}/sign", response_model=OrderRead)
-async def sign_doctor_order(
+def sign_doctor_order(
     clinic_id: UUID,
     order_id: UUID,
     body: OrderSignRequest | None = None,
@@ -763,7 +985,7 @@ async def sign_doctor_order(
 
 
 @router.patch("/orders/{order_id}", response_model=OrderRead)
-async def update_doctor_order(clinic_id: UUID, order_id: UUID, body: OrderDraftUpdate, context: AuthContext = Depends(require_clinic_role("doctor"))):
+def update_doctor_order(clinic_id: UUID, order_id: UUID, body: OrderDraftUpdate, context: AuthContext = Depends(require_clinic_role("doctor"))):
     staff = _doctor_staff(clinic_id, context)
     repository = DoctorPortalRepository(context.db)
     order = repository.get_order(clinic_id, order_id)
@@ -790,7 +1012,7 @@ async def update_doctor_order(clinic_id: UUID, order_id: UUID, body: OrderDraftU
 
 
 @router.post("/orders/{order_id}/cancel", response_model=OrderRead)
-async def cancel_doctor_order(clinic_id: UUID, order_id: UUID, context: AuthContext = Depends(require_clinic_role("doctor"))):
+def cancel_doctor_order(clinic_id: UUID, order_id: UUID, context: AuthContext = Depends(require_clinic_role("doctor"))):
     staff = _doctor_staff(clinic_id, context)
     repository = DoctorPortalRepository(context.db)
     order = repository.get_order(clinic_id, order_id)
@@ -807,7 +1029,7 @@ async def cancel_doctor_order(clinic_id: UUID, order_id: UUID, context: AuthCont
 
 
 @router.post("/medications/{medication_id}/discontinue")
-async def discontinue_doctor_medication(clinic_id: UUID, medication_id: UUID, context: AuthContext = Depends(require_clinic_role("doctor"))):
+def discontinue_doctor_medication(clinic_id: UUID, medication_id: UUID, context: AuthContext = Depends(require_clinic_role("doctor"))):
     staff = _doctor_staff(clinic_id, context)
     repository = DoctorPortalRepository(context.db)
     medication = repository.get_medication(clinic_id, medication_id)
@@ -824,7 +1046,7 @@ async def discontinue_doctor_medication(clinic_id: UUID, medication_id: UUID, co
 
 
 @router.get("/visits/{visit_id}/ai-suggestions", response_model=list[AISuggestionRead])
-async def list_visit_suggestions(clinic_id: UUID, visit_id: UUID, context: AuthContext = Depends(require_clinic_role("doctor"))):
+def list_visit_suggestions(clinic_id: UUID, visit_id: UUID, context: AuthContext = Depends(require_clinic_role("doctor"))):
     staff = _doctor_staff(clinic_id, context)
     repository = DoctorPortalRepository(context.db)
     visit = _require_visit_access(repository, clinic_id, visit_id, staff.id)
@@ -834,54 +1056,8 @@ async def list_visit_suggestions(clinic_id: UUID, visit_id: UUID, context: AuthC
     return suggestions
 
 
-@router.post("/visits/{visit_id}/ai-suggestions/draft-note", response_model=AISuggestionRead, status_code=status.HTTP_201_CREATED)
-async def create_deterministic_note_draft(
-    clinic_id: UUID,
-    visit_id: UUID,
-    body: DraftNoteRequest,
-    context: AuthContext = Depends(require_clinic_role("doctor")),
-):
-    """Format doctor-entered sections as a visibly pending draft; no model makes clinical claims."""
-    staff = _doctor_staff(clinic_id, context)
-    repository = DoctorPortalRepository(context.db)
-    visit = _require_visit_access(repository, clinic_id, visit_id, staff.id, for_update=True)
-    sections = (
-        ("Subjective", body.subjective),
-        ("Objective", body.objective),
-        ("Assessment", body.assessment),
-        ("Plan", body.plan),
-    )
-    note_text = "DRAFT — Requires clinician review and signature\n\n" + "\n\n".join(
-        f"{label}:\n{value.strip()}" for label, value in sections if value and value.strip()
-    )
-    suggestion = AISuggestion(
-        clinic_id=clinic_id,
-        patient_id=visit.patient_id,
-        visit_id=visit.id,
-        created_by_staff_id=staff.id,
-        suggestion_type="note",
-        content=note_text,
-        structured_data={
-            "generator": "deterministic_template",
-            "prompt_version": "careflow-note-template-v1",
-            "source_ids": [str(visit.id)],
-            "clinician_supplied_sections": [label.lower() for label, value in sections if value and value.strip()],
-        },
-        model_name="deterministic-template",
-        model_version="1",
-        status="pending",
-    )
-    repository.add(suggestion)
-    context.db.flush()
-    _audit(context, clinic_id, visit.patient_id, "ai_note.draft_created", "ai_suggestion", suggestion.id,
-           {"generator": "deterministic_template", "requires_human_review": True})
-    context.db.commit()
-    context.db.refresh(suggestion)
-    return suggestion
-
-
 @router.post("/visits/{visit_id}/ai-suggestions/{suggestion_id}/decision", response_model=AISuggestionRead)
-async def decide_visit_suggestion(clinic_id: UUID, visit_id: UUID, suggestion_id: UUID, body: SuggestionDecision, context: AuthContext = Depends(require_clinic_role("doctor"))):
+def decide_visit_suggestion(clinic_id: UUID, visit_id: UUID, suggestion_id: UUID, body: SuggestionDecision, context: AuthContext = Depends(require_clinic_role("doctor"))):
     staff = _doctor_staff(clinic_id, context)
     repository = DoctorPortalRepository(context.db)
     visit = _require_visit_access(repository, clinic_id, visit_id, staff.id, for_update=True)
@@ -895,12 +1071,57 @@ async def decide_visit_suggestion(clinic_id: UUID, visit_id: UUID, suggestion_id
     suggestion.decision_by_staff_id = staff.id
     suggestion.decision_at = now
     suggestion.decision_notes = body.decision_notes
-    if body.decision == "accepted" and suggestion.suggestion_type.casefold() in {"note", "clinical_note", "clinical-note"}:
-        versions = repository.list_notes(clinic_id, visit.id)
-        repository.add(ClinicalNote(clinic_id=clinic_id, visit_id=visit.id, author_staff_id=staff.id,
-                                    version=max((item.version for item in versions), default=0) + 1,
-                                    content=suggestion.content, status="draft"))
-    _audit(context, clinic_id, visit.patient_id, f"ai_suggestion.{body.decision}", "ai_suggestion", suggestion.id)
+    completed_fields: list[str] = []
+    if body.decision == "accepted":
+        suggestion_type = suggestion.suggestion_type.casefold()
+        if suggestion_type in {"note", "clinical_note", "clinical-note"}:
+            versions = repository.list_notes(clinic_id, visit.id)
+            repository.add(ClinicalNote(clinic_id=clinic_id, visit_id=visit.id, author_staff_id=staff.id,
+                                        version=max((item.version for item in versions), default=0) + 1,
+                                        content=suggestion.content, status="draft"))
+        elif suggestion_type in {"prescription", "lab_order", "lab-order", "lab"}:
+            draft = (suggestion.structured_data or {}).get("draft")
+            if not isinstance(draft, dict):
+                raise HTTPException(status_code=409, detail="This suggestion has no valid structured order draft.")
+            try:
+                if suggestion_type == "prescription":
+                    order_type = "prescription"
+                    if body.order_details is not None:
+                        entered = {
+                            key: value.strip() if isinstance(value, str) else value
+                            for key, value in body.order_details.model_dump(exclude_unset=True).items()
+                        }
+                        entered = {key: value for key, value in entered.items() if value not in (None, "")}
+                        if entered:
+                            completed_fields = sorted(entered)
+                            draft = {**draft, **entered}
+                    details = PrescriptionCreate.model_validate(draft).model_dump()
+                else:
+                    order_type = "lab"
+                    details = LabOrderCreate.model_validate(draft).model_dump()
+            except ValueError as exc:
+                raise HTTPException(
+                    status_code=409,
+                    detail=(
+                        "Enter the dose, route, and frequency before creating this order."
+                        if suggestion_type == "prescription"
+                        else "This suggestion has incomplete order details."
+                    ),
+                ) from exc
+            repository.add(Order(
+                clinic_id=clinic_id,
+                patient_id=visit.patient_id,
+                visit_id=visit.id,
+                created_by_staff_id=staff.id,
+                order_type=order_type,
+                status="draft",
+                details=details,
+                notes=details.get("instructions"),
+            ))
+    _audit(
+        context, clinic_id, visit.patient_id, f"ai_suggestion.{body.decision}", "ai_suggestion", suggestion.id,
+        {"doctor_entered_fields": completed_fields} if completed_fields else None,
+    )
     context.db.commit()
     context.db.refresh(suggestion)
     return suggestion
@@ -921,6 +1142,24 @@ async def complete_doctor_visit(clinic_id: UUID, visit_id: UUID, context: AuthCo
     visit = _require_visit_access(repository, clinic_id, visit_id, staff.id, for_update=True)
     if not any(note.status == "signed" for note in repository.list_notes(clinic_id, visit.id)):
         raise HTTPException(status_code=409, detail="Sign a clinical note before completing this visit.")
+    active_scribe = repository.get_scribe_session_for_visit(clinic_id, visit.id)
+    if active_scribe is not None and active_scribe.status == "active":
+        if not all((settings.scribe_livekit_url, settings.scribe_livekit_api_key, settings.scribe_livekit_api_secret)):
+            raise HTTPException(status_code=503, detail="Could not stop the active scribe before completing this visit.")
+        try:
+            from livekit import api
+
+            async with api.LiveKitAPI(
+                settings.scribe_livekit_url,
+                settings.scribe_livekit_api_key,
+                settings.scribe_livekit_api_secret.get_secret_value(),
+            ) as livekit:
+                await livekit.room.delete_room(api.DeleteRoomRequest(room=active_scribe.room_name))
+        except Exception as exc:
+            logger.warning("Could not stop scribe while completing visit (%s)", type(exc).__name__)
+            raise HTTPException(status_code=503, detail="Could not stop the active scribe. Please retry visit completion.") from exc
+        active_scribe.status = "ended"
+        active_scribe.ended_at = datetime.now(timezone.utc)
     visit.status = "completed"
     visit.ended_at = datetime.now(timezone.utc)
     if visit.appointment_id:

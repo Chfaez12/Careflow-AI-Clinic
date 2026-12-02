@@ -124,7 +124,7 @@ async def upload_patient_import(
 
 
 @router.get("", response_model=list[PatientImportJobRead])
-async def list_patient_imports(
+def list_patient_imports(
     clinic_id: UUID,
     limit: int = Query(default=50, ge=1, le=200),
     offset: int = Query(default=0, ge=0),
@@ -134,7 +134,7 @@ async def list_patient_imports(
 
 
 @router.get("/{job_id}", response_model=PatientImportJobRead)
-async def get_patient_import(clinic_id: UUID, job_id: UUID, context: AuthContext = Depends(require_clinic_role("clinic_admin"))):
+def get_patient_import(clinic_id: UUID, job_id: UUID, context: AuthContext = Depends(require_clinic_role("clinic_admin"))):
     job = PatientImportRepository(context.db).get_job(clinic_id, job_id)
     if job is None:
         raise HTTPException(status_code=404, detail="Patient import job not found in this clinic.")
@@ -196,7 +196,7 @@ async def preview_patient_import(clinic_id: UUID, job_id: UUID, context: AuthCon
 
 
 @router.get("/{job_id}/errors", response_model=list[PatientImportErrorRead])
-async def list_patient_import_errors(
+def list_patient_import_errors(
     clinic_id: UUID,
     job_id: UUID,
     limit: int = Query(default=100, ge=1, le=500),

@@ -141,22 +141,20 @@ class OrderDraftUpdate(BaseModel):
     notes: str | None = Field(default=None, max_length=5000)
 
 
+class SuggestionOrderDetails(BaseModel):
+    """Prescription details the doctor enters when accepting an AI prescription suggestion."""
+
+    dose: str | None = Field(default=None, max_length=100)
+    route: str | None = Field(default=None, max_length=50)
+    frequency: str | None = Field(default=None, max_length=100)
+    instructions: str | None = Field(default=None, max_length=5000)
+    duration_days: int | None = Field(default=None, ge=1, le=3650)
+
+
 class SuggestionDecision(BaseModel):
     decision: str = Field(pattern="^(accepted|rejected)$")
     decision_notes: str | None = Field(default=None, max_length=5000)
-
-
-class DraftNoteRequest(BaseModel):
-    subjective: str | None = Field(default=None, max_length=12000)
-    objective: str | None = Field(default=None, max_length=12000)
-    assessment: str | None = Field(default=None, max_length=12000)
-    plan: str | None = Field(default=None, max_length=12000)
-
-    @model_validator(mode="after")
-    def require_note_content(self):
-        if not any(value and value.strip() for value in (self.subjective, self.objective, self.assessment, self.plan)):
-            raise ValueError("Provide at least one clinician-entered note section.")
-        return self
+    order_details: SuggestionOrderDetails | None = None
 
 
 class AISuggestionRead(BaseModel):

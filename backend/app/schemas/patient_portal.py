@@ -8,7 +8,8 @@ class AppointmentBookingRequest(BaseModel):
     starts_at: datetime
     ends_at: datetime
     assigned_staff_id: UUID
-    room_id: UUID | None = None
+    # Patients do not choose a room; reception assigns one at check-in. A room_id
+    # sent by an older client is ignored (unknown fields are dropped).
     reason: str | None = Field(default=None, max_length=2000)
 
     @model_validator(mode="after")

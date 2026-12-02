@@ -4,7 +4,7 @@ import hmac
 from datetime import datetime, timezone
 from uuid import UUID
 
-from fastapi import APIRouter, Cookie, Depends, Header, HTTPException, Response, status
+from fastapi import APIRouter, Cookie, Depends, Header, HTTPException, Request, Response, status
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -41,7 +41,8 @@ from app.services.account_service import (
     session_result,
     verified_at,
 )
-from app.services.auth_service import auth_request, delete_auth_user
+from app.services import rate_limit
+from app.services.auth_service import auth_request, delete_auth_user, verify_totp_code
 
 
 router = APIRouter(prefix="/auth", tags=["Authentication"])
@@ -173,21 +174,25 @@ async def _create_clinic_signup(body: ClinicSignupRequest, db: Session, response
 @router.post("/register", response_model=AuthResult, status_code=status.HTTP_201_CREATED)
 async def register_clinic(
     body: ClinicSignupRequest,
+    request: Request,
     response: Response,
     db: Session = Depends(get_db),
 ):
     """Register a clinic using the alternate registration path."""
+    rate_limit.enforce((rate_limit.ip_key("signup", request), rate_limit.SIGNUP_PER_IP))
     return await _create_clinic_signup(body, db, response)
 
 
 @router.post("/bootstrap-super-admin", response_model=AuthResult, status_code=status.HTTP_201_CREATED)
 async def bootstrap_super_admin(
     body: BootstrapSuperAdminRequest,
+    request: Request,
     response: Response,
     x_bootstrap_key: str | None = Header(default=None),
     db: Session = Depends(get_db),
 ):
     """Create the first platform admin using a one-time operator secret."""
+    rate_limit.enforce((rate_limit.ip_key("bootstrap", request), rate_limit.BOOTSTRAP_PER_IP))
     expected = settings.super_admin_bootstrap_key
     if (
         expected is None
@@ -231,11 +236,17 @@ async def bootstrap_super_admin(
 
 
 @router.post("/login", response_model=AuthResult)
-async def login(body: LoginRequest, response: Response, db: Session = Depends(get_db)):
+async def login(body: LoginRequest, request: Request, response: Response, db: Session = Depends(get_db)):
+    account = rate_limit.account_key("login", str(body.email))
+    rate_limit.enforce(
+        (rate_limit.ip_key("login", request), rate_limit.LOGIN_PER_IP),
+        (account, rate_limit.LOGIN_PER_ACCOUNT),
+    )
     data = await auth_request(
         "token?grant_type=password",
         payload={"email": str(body.email), "password": body.password},
     )
+    rate_limit.clear(account)
     auth_user = _auth_user(data)
     users = UserRepository(db)
     memberships_repo = MembershipRepository(db)
@@ -270,7 +281,7 @@ async def login(body: LoginRequest, response: Response, db: Session = Depends(ge
 
 
 @router.get("/mfa/status")
-async def get_mfa_status(context: AuthContext = Depends(get_current_context)):
+def get_mfa_status(context: AuthContext = Depends(get_current_context)):
     return {"enabled": context.user.mfa_enabled}
 
 
@@ -315,18 +326,23 @@ async def enroll_totp(response: Response, context: AuthContext = Depends(get_cur
 @router.post("/mfa/verify", response_model=AuthResult)
 async def verify_totp(
     body: MfaVerifyRequest,
+    request: Request,
     response: Response,
     context: AuthContext = Depends(get_mfa_context),
 ):
+    mfa_account = rate_limit.account_key("mfa", str(context.user.id))
+    rate_limit.enforce(
+        (rate_limit.ip_key("mfa", request), rate_limit.MFA_PER_IP),
+        (mfa_account, rate_limit.MFA_PER_ACCOUNT),
+    )
     is_enrollment = body.factor_id == context.user.mfa_pending_factor_id
     is_login = context.user.mfa_enabled and body.factor_id == context.user.mfa_factor_id
     if not (is_enrollment or is_login):
         raise HTTPException(status_code=403, detail="This authenticator challenge does not belong to your account.")
-    data = await auth_request(
-        f"factors/{body.factor_id}/verify",
-        payload={"challenge_id": body.challenge_id, "code": body.code},
-        access_token=context.access_token,
-    )
+    # body.challenge_id is still accepted from the client but not used: the challenge
+    # is recreated next to the verify call so both reach Supabase from the same IP.
+    data = await verify_totp_code(body.factor_id, body.code, context.access_token)
+    rate_limit.clear(mfa_account)
     if not data.get("access_token") or not data.get("refresh_token"):
         raise HTTPException(status_code=502, detail="Authenticator verification did not return a secure session.")
     if is_enrollment:
@@ -342,21 +358,20 @@ async def verify_totp(
 @router.post("/mfa/disable")
 async def disable_totp(
     body: MfaDisableRequest,
+    request: Request,
     response: Response,
     context: AuthContext = Depends(get_current_context),
 ):
     factor_id = context.user.mfa_factor_id
     if not context.user.mfa_enabled or not factor_id:
         raise HTTPException(status_code=409, detail="Authenticator MFA is not enabled.")
-    challenge = await auth_request(f"factors/{factor_id}/challenge", access_token=context.access_token)
-    challenge_id = challenge.get("id")
-    if not challenge_id:
-        raise HTTPException(status_code=502, detail="Could not start authenticator verification.")
-    session = await auth_request(
-        f"factors/{factor_id}/verify",
-        payload={"challenge_id": challenge_id, "code": body.code},
-        access_token=context.access_token,
+    mfa_account = rate_limit.account_key("mfa", str(context.user.id))
+    rate_limit.enforce(
+        (rate_limit.ip_key("mfa", request), rate_limit.MFA_PER_IP),
+        (mfa_account, rate_limit.MFA_PER_ACCOUNT),
     )
+    session = await verify_totp_code(factor_id, body.code, context.access_token)
+    rate_limit.clear(mfa_account)
     verified_access_token = session.get("access_token")
     if not verified_access_token:
         raise HTTPException(status_code=502, detail="Authenticator verification did not return a secure session.")
@@ -372,10 +387,12 @@ async def disable_totp(
 @router.post("/session/exchange", response_model=AuthResult)
 async def exchange_supabase_session(
     body: SessionExchangeRequest,
+    request: Request,
     response: Response,
     db: Session = Depends(get_db),
 ):
     """Validate a Supabase email-link session and store it in HTTP-only cookies."""
+    rate_limit.enforce((rate_limit.ip_key("exchange", request), rate_limit.SESSION_EXCHANGE_PER_IP))
 
     auth_user = await auth_request("user", method="GET", access_token=body.access_token)
     try:
@@ -403,10 +420,12 @@ async def exchange_supabase_session(
 
 @router.post("/refresh", response_model=AuthResult)
 async def refresh_session(
+    request: Request,
     response: Response,
     refresh_cookie: str | None = Cookie(default=None, alias=REFRESH_COOKIE),
     db: Session = Depends(get_db),
 ):
+    rate_limit.enforce((rate_limit.ip_key("refresh", request), rate_limit.REFRESH_PER_IP))
     if not refresh_cookie:
         raise HTTPException(status_code=401, detail="Refresh session cookie is missing.")
     data = await auth_request(
@@ -446,7 +465,11 @@ async def logout(
 
 
 @router.post("/password/reset", status_code=status.HTTP_202_ACCEPTED)
-async def request_password_reset(body: EmailRequest):
+async def request_password_reset(body: EmailRequest, request: Request):
+    rate_limit.enforce(
+        (rate_limit.ip_key("reset", request), rate_limit.RESET_PER_IP),
+        (rate_limit.account_key("reset", str(body.email)), rate_limit.RESET_PER_ACCOUNT),
+    )
     await auth_request(
         "recover",
         payload={
@@ -465,7 +488,7 @@ async def update_password(body: PasswordUpdateRequest, context: AuthContext = De
 
 
 @router.get("/my-profile")
-async def get_me(context: AuthContext = Depends(get_current_context)):
+def get_me(context: AuthContext = Depends(get_current_context)):
     return {
         "profile": profile_data(context.user),
         "memberships": [membership_data(item) for item in context.memberships],
@@ -473,12 +496,12 @@ async def get_me(context: AuthContext = Depends(get_current_context)):
 
 
 @router.get("/verify")
-async def verify_access_token(context: AuthContext = Depends(get_current_context)):
+def verify_access_token(context: AuthContext = Depends(get_current_context)):
     return {"authenticated": True, "user_id": str(context.user.id), "email": context.user.email}
 
 
 @router.patch("/update-profile")
-async def update_my_profile(
+def update_my_profile(
     body: ProfileUpdateRequest,
     context: AuthContext = Depends(get_current_context),
 ):

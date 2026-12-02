@@ -30,6 +30,14 @@ class Settings(BaseSettings):
     livekit_api_secret: SecretStr | None = None
     livekit_agent_deployment: str | None = None
 
+    # Separate LiveKit project for the clinician-side transcription worker.
+    scribe_livekit_url: str | None = None
+    scribe_livekit_api_key: str | None = None
+    scribe_livekit_api_secret: SecretStr | None = None
+    scribe_livekit_agent_name: str = "careflow-doctor-scribe"
+    scribe_livekit_agent_deployment: str | None = None
+    scribe_ingest_token: SecretStr | None = None
+
     stripe_secret_key: SecretStr | None = None
     stripe_webhook_secret: SecretStr | None = None
     stripe_publishable_key: str | None = None

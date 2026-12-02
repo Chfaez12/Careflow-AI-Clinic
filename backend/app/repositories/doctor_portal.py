@@ -9,14 +9,15 @@ from sqlalchemy.orm import Session
 from app.models.ai_suggestion import AISuggestion
 from app.models.allergy import Allergy
 from app.models.appointment import Appointment
-from app.models.clinical_note import ClinicalNote
 from app.models.care_team_assignment import CareTeamAssignment
-from app.models.medication import Medication
+from app.models.clinical_note import ClinicalNote
 from app.models.medical_condition import MedicalCondition
+from app.models.medication import Medication
 from app.models.order import Order
 from app.models.patient import Patient
 from app.models.patient_vital import PatientVital
 from app.models.visit import Visit
+from app.models.visit_scribe_session import VisitScribeSession, VisitTranscriptSegment
 
 
 class DoctorPortalRepository:
@@ -51,8 +52,12 @@ class DoctorPortalRepository:
                 self.session.query(CareTeamAssignment.id).filter_by(
                     clinic_id=clinic_id, patient_id=patient_id, staff_member_id=staff_id,
                 ).exists(),
-                self.session.query(Appointment.id).filter_by(
-                    clinic_id=clinic_id, patient_id=patient_id, assigned_staff_id=staff_id,
+                # A cancelled booking must not give the doctor lasting access to the chart.
+                self.session.query(Appointment.id).filter(
+                    Appointment.clinic_id == clinic_id,
+                    Appointment.patient_id == patient_id,
+                    Appointment.assigned_staff_id == staff_id,
+                    Appointment.status.notin_(("cancelled", "void")),
                 ).exists(),
                 self.session.query(Visit.id).filter_by(
                     clinic_id=clinic_id, patient_id=patient_id, clinician_staff_id=staff_id,
@@ -151,6 +156,34 @@ class DoctorPortalRepository:
 
     def get_suggestion(self, clinic_id: UUID, visit_id: UUID, suggestion_id: UUID) -> AISuggestion | None:
         return self.session.query(AISuggestion).filter_by(clinic_id=clinic_id, visit_id=visit_id, id=suggestion_id).first()
+
+    def get_scribe_session_for_visit(
+        self, clinic_id: UUID, visit_id: UUID, *, for_update: bool = False
+    ) -> VisitScribeSession | None:
+        query = self.session.query(VisitScribeSession).filter_by(clinic_id=clinic_id, visit_id=visit_id)
+        if for_update:
+            # populate_existing: if this request already loaded the row before taking the
+            # lock, refresh it from the locked read. Without it SQLAlchemy keeps the stale
+            # copy, so a concurrent drafts request still sees "not_started" and inserts
+            # every suggestion a second time.
+            query = query.with_for_update().populate_existing()
+        return query.first()
+
+    def get_scribe_session(self, session_id: UUID) -> VisitScribeSession | None:
+        return self.session.query(VisitScribeSession).filter_by(id=session_id).first()
+
+    def list_transcript_segments(self, clinic_id: UUID, visit_id: UUID, session_id: UUID):
+        return self.session.query(VisitTranscriptSegment).filter_by(
+            clinic_id=clinic_id, visit_id=visit_id, session_id=session_id
+        ).order_by(VisitTranscriptSegment.sequence_no.asc()).all()
+
+    def get_transcript_segment(self, session_id: UUID, sequence_no: int) -> VisitTranscriptSegment | None:
+        return self.session.query(VisitTranscriptSegment).filter_by(
+            session_id=session_id, sequence_no=sequence_no
+        ).first()
+
+    def add_transcript_segment(self, segment: VisitTranscriptSegment) -> None:
+        self.session.add(segment)
 
     def add(self, record) -> None:
         self.session.add(record)

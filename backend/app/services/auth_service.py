@@ -25,20 +25,20 @@ async def auth_request(
     payload: dict | None = None,
     access_token: str | None = None,
     params: dict | None = None,
+    client: httpx.AsyncClient | None = None,
 ) -> dict:
     headers = {"apikey": settings.supabase_publishable_key,"Content-Type": "application/json"}
     if access_token:
         headers["Authorization"] = f"Bearer {access_token}"
+    url = f"{settings.supabase_url.rstrip('/')}/auth/v1/{path.lstrip('/')}"
 
     try:
-        async with httpx.AsyncClient(timeout=15.0) as client:
-            response = await client.request(
-                method,
-                f"{settings.supabase_url.rstrip('/')}/auth/v1/{path.lstrip('/')}",
-                headers=headers,
-                params=params,
-                json=payload,
-            )
+        if client is not None:
+            # Reuse the caller's connection (see verify_totp_code).
+            response = await client.request(method, url, headers=headers, params=params, json=payload)
+        else:
+            async with httpx.AsyncClient(timeout=15.0) as own_client:
+                response = await own_client.request(method, url, headers=headers, params=params, json=payload)
     except httpx.RequestError as exc:
         raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
                             detail="Authentication service is temporarily unavailable.") from exc
@@ -60,6 +60,34 @@ async def auth_request(
         raise HTTPException(status_code=mapped_status, detail=message)
 
     return data if isinstance(data, dict) else {}
+
+
+async def verify_totp_code(factor_id: str, code: str, access_token: str) -> dict:
+    """Create a TOTP challenge and verify the code in one step, over one connection.
+
+    Supabase rejects a verification whose request IP differs from the IP that
+    created the challenge ("Challenge and verify IP addresses mismatch"). When the
+    challenge was created earlier (when the QR code was shown, or at sign-in) and
+    verified minutes later, the server's outgoing IP could change in between, for
+    example IPv4 vs IPv6 or a rotating ISP address. Doing both calls back-to-back
+    on the same connection guarantees they share an IP. A TOTP challenge sends
+    nothing to the user, so creating it here does not weaken verification; the
+    six-digit code is still checked by Supabase.
+    """
+    async with httpx.AsyncClient(timeout=15.0) as client:
+        challenge = await auth_request(
+            f"factors/{factor_id}/challenge", access_token=access_token, client=client
+        )
+        challenge_id = challenge.get("id")
+        if not challenge_id:
+            raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY,
+                                detail="Could not start authenticator verification.")
+        return await auth_request(
+            f"factors/{factor_id}/verify",
+            payload={"challenge_id": challenge_id, "code": code},
+            access_token=access_token,
+            client=client,
+        )
 
 
 async def get_supabase_user(access_token: str) -> dict:

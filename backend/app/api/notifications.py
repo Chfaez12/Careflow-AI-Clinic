@@ -14,7 +14,7 @@ platform_router = APIRouter(prefix="/auth/platform/notifications", tags=["Notifi
 
 
 @router.get("", response_model=NotificationList)
-async def list_notifications(
+def list_notifications(
     clinic_id: UUID,
     limit: int = Query(default=30, ge=1, le=100),
     context: AuthContext = Depends(require_clinic_role(*MEMBER_ROLES)),
@@ -29,7 +29,7 @@ async def list_notifications(
 
 
 @router.patch("/{notification_id}/read", response_model=NotificationRead)
-async def read_notification(
+def read_notification(
     clinic_id: UUID,
     notification_id: UUID,
     context: AuthContext = Depends(require_clinic_role(*MEMBER_ROLES)),
@@ -49,7 +49,7 @@ async def read_notification(
 
 
 @router.post("/read-all")
-async def read_all_notifications(
+def read_all_notifications(
     clinic_id: UUID,
     context: AuthContext = Depends(require_clinic_role(*MEMBER_ROLES)),
 ):
@@ -63,7 +63,7 @@ async def read_all_notifications(
 
 
 @router.delete("/clear-all")
-async def clear_notifications(
+def clear_notifications(
     clinic_id: UUID,
     context: AuthContext = Depends(require_clinic_role(*MEMBER_ROLES)),
 ):
@@ -75,7 +75,7 @@ async def clear_notifications(
 
 
 @platform_router.get("", response_model=NotificationList)
-async def list_platform_notifications(
+def list_platform_notifications(
     limit: int = Query(default=30, ge=1, le=100),
     context: AuthContext = Depends(require_platform_admin),
 ):
@@ -88,7 +88,7 @@ async def list_platform_notifications(
 
 
 @platform_router.patch("/{notification_id}/read", response_model=NotificationRead)
-async def read_platform_notification(
+def read_platform_notification(
     notification_id: UUID,
     context: AuthContext = Depends(require_platform_admin),
 ):
@@ -107,7 +107,7 @@ async def read_platform_notification(
 
 
 @platform_router.post("/read-all")
-async def read_all_platform_notifications(
+def read_all_platform_notifications(
     context: AuthContext = Depends(require_platform_admin),
 ):
     updated = context.db.query(Notification).filter_by(
@@ -120,7 +120,7 @@ async def read_all_platform_notifications(
 
 
 @platform_router.delete("/clear-all")
-async def clear_platform_notifications(
+def clear_platform_notifications(
     context: AuthContext = Depends(require_platform_admin),
 ):
     deleted = NotificationRepository(context.db).clear_for_user(

@@ -96,7 +96,9 @@ export async function request(path, { method = 'GET', body, headers = {}, ...opt
   const response = await fetchWithRefresh(path, {
     method,
     credentials: 'include',
-    headers: { ...(isForm ? {} : { 'Content-Type': 'application/json' }), ...headers },
+    // Only send Content-Type with a JSON body. A bodyless GET then counts as a "simple"
+    // request and the browser skips the extra CORS preflight (OPTIONS) round trip.
+    headers: { ...(isForm || body === undefined ? {} : { 'Content-Type': 'application/json' }), ...headers },
     body: isForm ? body : body ? JSON.stringify(body) : undefined,
     ...options,
   });

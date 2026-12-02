@@ -45,7 +45,7 @@ def _clinic_day_bounds(clinic_id: UUID, context: AuthContext, requested_day: dat
 
 
 @router.get("/dashboard")
-async def nurse_dashboard(
+def nurse_dashboard(
     clinic_id: UUID,
     day: date | None = Query(default=None),
     context: AuthContext = Depends(require_clinic_role("nurse")),
@@ -98,7 +98,7 @@ async def nurse_dashboard(
 
 
 @router.post("/visits/{visit_id}/vitals", response_model=VitalRead, status_code=status.HTTP_201_CREATED)
-async def record_visit_vitals(
+def record_visit_vitals(
     clinic_id: UUID,
     visit_id: UUID,
     body: VitalCreate,
@@ -138,7 +138,7 @@ async def record_visit_vitals(
 
 
 @router.get("/patients/{patient_id}/vitals", response_model=list[VitalRead])
-async def get_patient_vitals(
+def get_patient_vitals(
     clinic_id: UUID,
     patient_id: UUID,
     visit_id: UUID | None = None,

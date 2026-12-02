@@ -34,7 +34,7 @@ export function DoctorAvailabilityPage({ clinicId, notify }) {
       setClinicHours(hours || []);
       setRules(availability || []);
     } catch (ex) {
-      setError(ex.message || 'Could not load your availability.');
+      setError(ex.message || 'Couldn’t load your availability.');
     } finally {
       setLoading(false);
     }
@@ -65,24 +65,24 @@ export function DoctorAvailabilityPage({ clinicId, notify }) {
       setEndTime('');
       setEndDate('');
       await load();
-      notify('Your availability was saved');
+      notify('Availability saved');
     } catch (ex) {
-      setError(ex.message || 'Could not save availability.');
+      setError(ex.message || 'Couldn’t save your availability. Try again.');
     } finally {
       setBusy(false);
     }
   };
 
   const deactivate = async rule => {
-    if (!window.confirm('Deactivate this availability rule?')) return;
+    if (!window.confirm('Remove this availability window?')) return;
     setBusy(true);
     setError('');
     try {
       await request(`/auth/clinics/${clinicId}/doctor/availability/${rule.id}`, { method: 'DELETE' });
       await load();
-      notify('Availability rule deactivated');
+      notify('Availability window removed');
     } catch (ex) {
-      setError(ex.message || 'Could not deactivate availability.');
+      setError(ex.message || 'Couldn’t remove this window. Try again.');
     } finally {
       setBusy(false);
     }
@@ -92,8 +92,8 @@ export function DoctorAvailabilityPage({ clinicId, notify }) {
     <HeaderIntro eyebrow="DOCTOR SCHEDULE" title="My availability" description="Set the appointment windows when patients can book with you." />
     {error && <div className="form-message">{error}</div>}
     {loading ? <div className="page-loading">Loading your clinic hours…</div> : <>
-      <Panel title="Clinic hours" subtitle="Your availability must stay within these hours.">
-        <div className="table-wrap"><table><thead><tr><th>DAY</th><th>CLINIC HOURS</th></tr></thead><tbody>
+      <Panel title="Clinic hours" subtitle="Your availability must fall within these hours.">
+        <div className="table-wrap"><table><thead><tr><th>Day</th><th>Clinic hours</th></tr></thead><tbody>
           {WEEKDAYS.map((day, index) => {
             const hours = clinicHours.find(item => item.weekday === index);
             return <tr key={day}><td>{day}</td><td>{!hours || hours.is_closed ? 'Closed' : `${timeValue(hours.opens_at)}–${timeValue(hours.closes_at)}`}</td></tr>;
@@ -116,8 +116,8 @@ export function DoctorAvailabilityPage({ clinicId, notify }) {
         </form>
       </Panel>
     </>}
-    <Panel title="My availability rules" subtitle="Only you can manage these appointment windows.">
-      <div className="table-wrap"><table><thead><tr><th>DAY</th><th>TIME</th><th>EFFECTIVE PERIOD</th><th>STATUS</th><th /></tr></thead><tbody>
+    <Panel title="Your availability" subtitle="Times when patients can book with you.">
+      <div className="table-wrap"><table><thead><tr><th>Day</th><th>Time</th><th>Effective period</th><th>Status</th><th /></tr></thead><tbody>
         {rules.map(rule => <tr key={rule.id}>
           <td>{WEEKDAYS[rule.weekday]}</td>
           <td>{timeValue(rule.starts_at)}–{timeValue(rule.ends_at)}</td>
@@ -125,7 +125,7 @@ export function DoctorAvailabilityPage({ clinicId, notify }) {
           <td><StatusBadge value={rule.is_active ? 'active' : 'inactive'} /></td>
           <td>{rule.is_active && <Button quiet compact disabled={busy} onClick={() => deactivate(rule)}>Deactivate</Button>}</td>
         </tr>)}
-      </tbody></table>{!rules.length && <EmptyInline text="You have not set any availability yet." />}</div>
+      </tbody></table>{!rules.length && <EmptyInline text="No availability set. Patients can’t book with you until you add a window." />}</div>
     </Panel>
   </>;
 }

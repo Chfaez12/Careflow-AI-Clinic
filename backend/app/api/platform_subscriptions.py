@@ -89,7 +89,7 @@ async def platform_overview(context: AuthContext = Depends(require_platform_admi
 
 
 @router.get("/subscriptions")
-async def list_platform_subscriptions(
+def list_platform_subscriptions(
     search: str | None = Query(default=None, max_length=150),
     status_filter: str | None = Query(default=None, alias="status", max_length=40),
     interval: Literal["month", "year"] | None = None,
@@ -113,7 +113,7 @@ async def list_platform_subscriptions(
 
 
 @router.get("/clinics/{clinic_id}/subscription")
-async def get_platform_clinic_subscription(
+def get_platform_clinic_subscription(
     clinic_id: UUID,
     context: AuthContext = Depends(require_platform_admin),
 ):

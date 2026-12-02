@@ -1,14 +1,19 @@
 """Clinic-scoped care-team assignments."""
 
+from datetime import datetime, timedelta, timezone
 from uuid import UUID
 
 from sqlalchemy.orm import Session
 
+from app.models.appointment import Appointment
 from app.models.care_team_assignment import CareTeamAssignment
 from app.models.clinic_membership import ClinicMembership
 from app.models.patient import Patient
 from app.models.staff_member import StaffMember
 from app.models.user import UserProfile
+
+# How long after an appointment a patient can still message that (non care-team) doctor.
+MESSAGE_AFTER_APPOINTMENT = timedelta(days=30)
 
 
 class CareTeamRepository:
@@ -87,6 +92,44 @@ class CareTeamRepository:
             ClinicMembership.role == "doctor",
             ClinicMembership.status == "active",
         ).order_by(StaffMember.full_name.asc()).all()
+
+    def list_appointment_doctors(self, clinic_id: UUID, patient_id: UUID, *, since: datetime) -> list[StaffMember]:
+        """Active doctors the patient has a non-cancelled appointment with, starting after `since`.
+
+        Patients may book any doctor, so they must also be able to message the doctor
+        they booked, even if that doctor is not on their care team.
+        """
+        return self.session.query(StaffMember).join(
+            Appointment,
+            (Appointment.assigned_staff_id == StaffMember.id)
+            & (Appointment.clinic_id == clinic_id)
+            & (Appointment.patient_id == patient_id),
+        ).join(
+            UserProfile,
+            UserProfile.id == StaffMember.auth_user_id,
+        ).join(
+            ClinicMembership,
+            (ClinicMembership.user_id == UserProfile.id)
+            & (ClinicMembership.clinic_id == clinic_id),
+        ).filter(
+            Appointment.starts_at >= since,
+            Appointment.status.notin_(("cancelled", "void")),
+            StaffMember.clinic_id == clinic_id,
+            StaffMember.role == "doctor",
+            StaffMember.is_active.is_(True),
+            UserProfile.is_active.is_(True),
+            UserProfile.deleted_at.is_(None),
+            ClinicMembership.role == "doctor",
+            ClinicMembership.status == "active",
+        ).distinct().all()
+
+    def list_messageable_doctors(self, clinic_id: UUID, patient_id: UUID) -> list[StaffMember]:
+        """Care-team doctors plus doctors with an upcoming or recent (last 30 days) appointment."""
+        since = datetime.now(timezone.utc) - MESSAGE_AFTER_APPOINTMENT
+        doctors = {doctor.id: doctor for doctor in self.list_assigned_doctors(clinic_id, patient_id)}
+        for doctor in self.list_appointment_doctors(clinic_id, patient_id, since=since):
+            doctors.setdefault(doctor.id, doctor)
+        return sorted(doctors.values(), key=lambda doctor: doctor.full_name or "")
 
     def get_assigned_doctor(
         self,

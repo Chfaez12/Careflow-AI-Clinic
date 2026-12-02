@@ -26,7 +26,8 @@ from livekit.agents import (
     room_io,
     utils,
 )
-from livekit.agents.llm import ToolError
+from livekit.agents import llm
+from livekit.agents.llm import StopResponse, ToolError
 from livekit.plugins import ai_coustics
 
 logger = logging.getLogger("agent")
@@ -42,6 +43,74 @@ _OPENING_GREETINGS = (
     "Hello! What would you like to do today?",
 )
 _last_opening_greeting: str | None = None
+
+
+# ---------------------------------------------------------------------------
+# Emergency safety net
+# ---------------------------------------------------------------------------
+# The LLM is also told to handle emergencies, but a model can miss one inside a
+# long sentence. This fixed check runs on every patient turn (voice and typed)
+# BEFORE the model replies, and answers with a fixed message when it matches.
+# It errs on the side of caution: a false alarm only costs one extra sentence.
+_EMERGENCY_PATTERNS = tuple(re.compile(p, re.IGNORECASE) for p in (
+    r"\bchest (pain|pressure|tightness)\b",
+    r"\bheart attack\b",
+    r"\b(can'?t|cannot|can not|unable to|struggling to|hard to|trouble|difficulty) breath(e|ing)\b",
+    r"\bnot breathing\b",
+    r"\b(unconscious|unresponsive|passed out|fainted|collapsed)\b",
+    r"\b(severe|heavy|a lot of|won'?t stop) bleeding\b|\bbleeding (heavily|a lot|won'?t stop)\b",
+    r"\boverdos(e|ed|ing)\b|\btook too many (pills|tablets)\b",
+    r"\b(having|had|has|is having) a stroke\b|\bstroke symptoms\b|\bface (is )?drooping\b|\bslurred speech\b",
+    r"\bseizure\b|\bfitting\b|\bconvuls",
+    r"\banaphyla|\bthroat (is )?(closing|swelling)\b|\bswollen (throat|tongue)\b",
+))
+_SELF_HARM_PATTERNS = tuple(re.compile(p, re.IGNORECASE) for p in (
+    r"\bsuicid",
+    r"\bkill(ing)? myself\b",
+    r"\bend (my|it all|my own) li(fe|ves)\b",
+    r"\b(want|going) to die\b",
+    r"\bhurt(ing)? myself\b|\bself[- ]harm",
+))
+# "I don't have chest pain" / "no trouble breathing" should not trigger.
+_NEGATION_BEFORE = re.compile(r"\b(no|not|don'?t|do not|doesn'?t|never|without|denies)\b[\w\s']{0,15}$", re.IGNORECASE)
+
+EMERGENCY_REPLY = (
+    "This could be a medical emergency. Please call your local emergency number "
+    "or go to the nearest emergency department right now. Don't wait for a reply in this app."
+)
+SELF_HARM_REPLY = (
+    "I'm really sorry you're going through this. Please contact your local emergency number "
+    "or a crisis helpline right now, or ask someone near you to stay with you. You don't have "
+    "to handle this alone. Your care team can also be reached through secure messages, but "
+    "please get urgent help first."
+)
+
+
+def _matches(patterns: tuple[re.Pattern, ...], text: str) -> bool:
+    for pattern in patterns:
+        for match in pattern.finditer(text):
+            if not _NEGATION_BEFORE.search(text[: match.start()]):
+                return True
+    return False
+
+
+def emergency_reply_for(text: str) -> str | None:
+    """Fixed safety reply for an emergency or self-harm message, else None."""
+    if not text:
+        return None
+    if _matches(_SELF_HARM_PATTERNS, text):
+        return SELF_HARM_REPLY
+    if _matches(_EMERGENCY_PATTERNS, text):
+        return EMERGENCY_REPLY
+    return None
+
+
+IDLE_PROMPT_AFTER_SECONDS = 30.0   # silence before "Are you still there?"
+IDLE_END_AFTER_SECONDS = 20.0      # further silence before the call ends
+IDLE_GOODBYE = (
+    "I haven't heard from you for a while, so I'll end our conversation now. "
+    "You can start again any time from the portal. Take care."
+)
 
 
 def _next_opening_greeting() -> str:
@@ -166,6 +235,33 @@ class Assistant(Agent):
                 returns an error, explicitly say the appointment was not changed. Do not say
                 “done”, “booked”, “rescheduled”, or “cancelled” based only on the patient's request
                 or confirmation. Never speak operation IDs or UUIDs.
+
+                # Past appointments
+
+                For questions about earlier visits, such as the last appointment, which doctor
+                the patient saw, or a missed appointment, use the past appointments tool. Say
+                each date using its "when" text exactly, and the doctor and outcome as returned.
+                Mention the booking reason only if the patient asks. The tool has no visit notes,
+                diagnoses, or results: if the patient asks what happened at a visit, direct them
+                to Health records in the portal or their care team. If they want another visit,
+                offer to book one.
+
+                # Clinic information
+
+                For opening hours, the clinic address, or the clinic phone number, use the
+                clinic information tool and report only what it returns. If something is not
+                listed, say the clinic has not provided it. When a tool fails, or the patient
+                wants to speak to a person, offer the clinic phone number if one is listed.
+
+                # The patient's own record
+
+                When the patient asks which allergies or medicines are recorded for them, use
+                the health record tool and read back exactly what it returns: the names, and
+                dose, route, and frequency where present. Do not interpret, judge, or
+                compare the entries, and never suggest starting, stopping, or changing anything.
+                If nothing is recorded, say so. If the patient thinks an entry is wrong or
+                missing, tell them to let their care team know through secure messages in the
+                portal. Do not read these details unless the patient asks for them.
 
                 # Clinical information and safety
 
@@ -469,6 +565,65 @@ class Assistant(Agent):
         return {"timezone": self.clinic_timezone, "appointments": upcoming[:10]}
 
     @function_tool()
+    async def list_past_appointments(self, context: RunContext) -> dict:
+        """Look up the signed-in patient's past appointments, most recent first.
+
+        Use for questions like "when was my last appointment", "which doctor did I see",
+        or "did I miss an appointment". Returns the date, doctor, outcome, and the
+        reason the patient gave when booking. It never returns clinical notes,
+        diagnoses, or results.
+        """
+        appointments = await self._get_patient_api("portal/appointments")
+        try:
+            doctors = await self._bookable_doctors()
+        except ToolError:
+            logger.warning("Using generic doctor label because CareFlow doctor lookup failed")
+            doctors = []
+        doctor_names = {
+            str(doctor.get("staff_member_id")): doctor.get("full_name")
+            for doctor in doctors
+            if isinstance(doctor, dict)
+        }
+        outcome_labels = {
+            "completed": "attended",
+            "arrived": "attended",
+            "in_room": "attended",
+            "in_progress": "attended",
+            "no_show": "missed",
+            "cancelled": "cancelled",
+            # Outcome not recorded yet by the clinic (the sweeper runs periodically).
+            "scheduled": "outcome not recorded yet",
+        }
+        now = datetime.now(timezone.utc)
+        local_zone = ZoneInfo(self.clinic_timezone)
+        past = []
+        for item in appointments if isinstance(appointments, list) else []:
+            try:
+                starts_at = datetime.fromisoformat(str(item["starts_at"]).replace("Z", "+00:00"))
+            except (KeyError, ValueError, TypeError):
+                continue
+            if starts_at.tzinfo is None or starts_at > now:
+                continue
+            status = str(item.get("status") or "").casefold()
+            local_start = starts_at.astimezone(local_zone)
+            past.append(
+                {
+                    "starts_at": local_start.isoformat(),
+                    # Spoken as-is so the model never has to work out dates itself.
+                    "when": self._format_local_time(local_start),
+                    "doctor": doctor_names.get(str(item.get("assigned_staff_id")), "a clinic doctor"),
+                    "outcome": outcome_labels.get(status, status.replace("_", " ") or "unknown"),
+                    "reason": (item.get("reason") or None),
+                }
+            )
+        past.sort(key=lambda item: item["starts_at"], reverse=True)
+        return {
+            "timezone": self.clinic_timezone,
+            "appointments": past[:10],
+            "has_past_appointments": bool(past),
+        }
+
+    @function_tool()
     async def list_available_doctors(self, context: RunContext) -> dict:
         """List active doctors in the signed-in patient's clinic who can be booked."""
         doctors = await self._bookable_doctors()
@@ -668,7 +823,6 @@ class Assistant(Agent):
                 "starts_at": start_local.isoformat(),
                 "ends_at": end_local.isoformat(),
                 "assigned_staff_id": doctor_id,
-                "room_id": None,
                 "reason": reason.strip()[:2000] if isinstance(reason, str) and reason.strip() else None,
             },
             "details": f"Book with {doctor_name} on {self._format_local_time(start_local)}",
@@ -721,7 +875,6 @@ class Assistant(Agent):
                 "starts_at": start_local.isoformat(),
                 "ends_at": end_local.isoformat(),
                 "assigned_staff_id": doctor_id,
-                "room_id": existing.get("room_id"),
                 "reason": existing.get("reason"),
             },
             "details": f"Move your appointment from {self._format_local_time(old_local)} to {doctor_name} on {self._format_local_time(start_local)}",
@@ -866,7 +1019,108 @@ class Assistant(Agent):
         }
 
 
+    async def on_user_turn_completed(
+        self, turn_ctx: llm.ChatContext, new_message: llm.ChatMessage
+    ) -> None:
+        """Answer emergencies with a fixed message before the model replies."""
+        reply = emergency_reply_for(new_message.text_content or "")
+        if reply is None:
+            return
+        logger.warning("Emergency safety reply triggered for a spoken patient turn")
+        self.session.say(reply, allow_interruptions=False)
+        raise StopResponse()
+
+    @function_tool()
+    async def get_my_health_record(self, context: RunContext) -> dict:
+        """Read the allergies and current medicines recorded for the signed-in patient.
+
+        Use only when the patient asks what allergies or medicines are on file for
+        them. Read back what is recorded; never interpret it or give advice about it.
+        """
+        record = await self._get_patient_api("portal/me")
+        if not isinstance(record, dict):
+            raise ToolError("Your record could not be loaded. Please check Health records in the portal.")
+        allergies = [
+            {
+                "substance": item.get("substance"),
+                "reaction": item.get("reaction"),
+                "severity": item.get("severity"),
+            }
+            for item in record.get("allergies") or []
+            if isinstance(item, dict) and item.get("substance")
+            and str(item.get("status") or "active").casefold() == "active"
+        ]
+        medications = [
+            {
+                "name": item.get("name"),
+                "dose": item.get("dose"),
+                "route": item.get("route"),
+                "frequency": item.get("frequency"),
+            }
+            for item in record.get("medications") or []
+            if isinstance(item, dict) and item.get("name")
+            and str(item.get("status") or "active").casefold() == "active"
+        ]
+        return {
+            "allergies": allergies[:30],
+            "allergies_recorded": bool(allergies),
+            "current_medications": medications[:30],
+            "medications_recorded": bool(medications),
+            "note": "Read back as recorded. Changes go through the care team.",
+        }
+
+    @function_tool()
+    async def get_clinic_info(self, context: RunContext) -> dict:
+        """Get the clinic's name, phone number, address, and weekly opening hours.
+
+        Use for questions like "when are you open", "what's your number", or "where
+        are you", and to offer the phone number when the patient wants a person.
+        """
+        info = await self._get_patient_api("portal/clinic-info")
+        if not isinstance(info, dict):
+            raise ToolError("Clinic details are not available right now.")
+        hours = []
+        for item in info.get("business_hours") or []:
+            if not isinstance(item, dict):
+                continue
+            day = item.get("day")
+            if item.get("is_closed") or not item.get("opens_at") or not item.get("closes_at"):
+                hours.append(f"{day}: closed")
+            else:
+                opens = datetime.strptime(item["opens_at"], "%H:%M")
+                closes = datetime.strptime(item["closes_at"], "%H:%M")
+                hours.append(f"{day}: {self._time_label(opens)} to {self._time_label(closes)}")
+        return {
+            "clinic_name": info.get("name"),
+            "phone": info.get("phone") or "not provided",
+            "address": info.get("address") or "not provided",
+            "opening_hours": hours or ["Opening hours have not been set up yet."],
+        }
+
+
 server = AgentServer()
+
+
+async def _doctor_keyterms(assistant: "Assistant") -> list[str]:
+    """Doctor names for this clinic, so speech recognition spells them correctly.
+
+    Names are the words the STT most often got wrong ("Dr. Ahsan" heard as "the
+    awesome"). Fetching them must never delay or break the call: on any problem we
+    simply start without them.
+    """
+    if not assistant.clinic_id or not assistant.access_token:
+        return []
+    try:
+        doctors = await asyncio.wait_for(assistant._bookable_doctors(), timeout=3)
+    except Exception as exc:
+        logger.info("Starting without doctor-name keyterms (%s)", type(exc).__name__)
+        return []
+    names: list[str] = []
+    for doctor in doctors or []:
+        name = str(doctor.get("full_name") or "").strip()
+        if name and name not in names:
+            names.append(name)
+    return names[:50]
 
 
 def handle_text_input(session: AgentSession, event: room_io.TextInputEvent) -> None:
@@ -875,6 +1129,11 @@ def handle_text_input(session: AgentSession, event: room_io.TextInputEvent) -> N
     if not message:
         return
     session.interrupt()
+    reply = emergency_reply_for(message)
+    if reply is not None:
+        logger.warning("Emergency safety reply triggered for a typed patient message")
+        session.say(reply, allow_interruptions=False)
+        return
     session.generate_reply(user_input=message)
 
 
@@ -892,19 +1151,27 @@ async def my_agent(ctx: JobContext):
         clinic_timezone=clinic_timezone,
     )
     assistant.room = ctx.room
+    doctor_keyterms = await _doctor_keyterms(assistant)
 
     # Set up a voice AI pipeline using AssemblyAI, Fish Audio, and the LiveKit turn detector
     session = AgentSession(
         # Speech-to-text (STT) is your agent's ears, turning the user's speech into text that the LLM can understand
         # See all available models at https://docs.livekit.io/agents/models/stt/
         stt=inference.STT(model="assemblyai/assemblyai-stt-3-7-realtime-agent"),
+        # Use the ai-coustics Voice Focus VAD instead of the default (Silero) VAD.
+        # Silero fires on ANY human voice, so people talking elsewhere in the room
+        # started user turns and interrupted the agent even though Voice Focus had
+        # already turned them down. This VAD only reports speech from the primary
+        # (closest, dominant) speaker. It reads the result of the audio_enhancement
+        # filter configured in room_options below, so both must stay enabled together.
+        vad=ai_coustics.VAD(),
         # Keyterms bias the STT toward distinctive words it would otherwise misspell.
         # List your own names, brands, and jargon in `keyterms`. Detection additionally
         # extracts terms from the live conversation, such as a caller's name, and applies
         # them once the transcript corroborates the spelling.
         # See more at https://docs.livekit.io/agents/models/stt/keyterms/
         stt_context_options=STTContextOptions(
-            keyterms=["LiveKit"],
+            keyterms=["CareFlow", *doctor_keyterms],
             keyterm_detection={"enabled": True},
         ),
         # Text-to-speech (TTS) is your agent's voice, turning the LLM's text into speech that the user can hear
@@ -916,16 +1183,23 @@ async def my_agent(ctx: JobContext):
             # The LiveKit turn detector determines when the user is done speaking and the agent should respond.
             # TurnDetector is an end-of-turn model that listens to the user's audio directly, combining
             # semantic understanding with acoustic cues (intonation, pitch, rhythm) for state-of-the-art accuracy.
-            # AgentSession supplies the required VAD automatically.
+            # It uses the ai-coustics VAD set on the session above.
             # See more at https://docs.livekit.io/agents/build/turns
             turn_detection=inference.TurnDetector(),
+            # Wait a little longer at short pauses before treating the turn as over.
+            # The streaming default (0.3 s) ended turns while patients paused to think
+            # ("I want to come on... Tuesday"), so the rest of the sentence was lost or
+            # sent as a separate, misunderstood turn.
+            endpointing={"min_delay": 0.6, "max_delay": 3.0},
             # This deployment runs in production mode, where adaptive interruption is
             # disabled by default. Enable it so background speech is less likely to
             # interrupt the patient's response.
             interruption={
                 "mode": "adaptive",
-                "min_duration": 0.6,
-                "min_words": 1,
+                # A single background word ("okay", "yes") from someone else in the
+                # room should not cut the agent off mid-sentence.
+                "min_duration": 0.8,
+                "min_words": 2,
                 "false_interruption_timeout": 2.5,
                 "resume_false_interruption": True,
             },
@@ -938,7 +1212,44 @@ async def my_agent(ctx: JobContext):
         # the transcript never shows. Requires a TTS model that supports markup, such as the Fish
         # Audio model above.
         expressive=True,
+        # The user counts as "away" after this long with neither side speaking.
+        user_away_timeout=IDLE_PROMPT_AFTER_SECONDS,
     )
+
+    # Idle handling: ask once whether the patient is still there, then end the
+    # call politely instead of keeping the room (and paid STT/TTS) open.
+    idle_task: asyncio.Task | None = None
+
+    async def end_if_still_away() -> None:
+        await asyncio.sleep(IDLE_END_AFTER_SECONDS)
+        if session.user_state != "away":
+            return
+        logger.info("Ending patient voice session after inactivity")
+        try:
+            handle = session.say(IDLE_GOODBYE, allow_interruptions=False)
+            await handle.wait_for_playout()
+        except Exception as exc:
+            logger.debug("Idle goodbye could not be played: %s", type(exc).__name__)
+        session.shutdown(drain=True)
+        # Deleting the room disconnects the patient's browser, which shows that the
+        # conversation ended and lets them start a new one.
+        try:
+            await ctx.delete_room()
+        except Exception as exc:
+            logger.warning("Could not close the idle voice room (%s)", type(exc).__name__)
+
+    @session.on("user_state_changed")
+    def handle_user_state(event) -> None:
+        nonlocal idle_task
+        if event.new_state == "away":
+            if idle_task is None or idle_task.done():
+                session.generate_reply(
+                    instructions="The patient has been quiet for a while. Briefly and warmly ask if they are still there and whether they need anything else. One short sentence."
+                )
+                idle_task = asyncio.create_task(end_if_still_away())
+        elif idle_task is not None and not idle_task.done():
+            idle_task.cancel()
+            idle_task = None
 
     @session.on("conversation_item_added")
     def track_patient_message(event) -> None:
@@ -1007,8 +1318,13 @@ async def my_agent(ctx: JobContext):
             audio_input=room_io.AudioInputOptions(
                 noise_cancellation=ai_coustics.audio_enhancement(
                     model=ai_coustics.EnhancerModel.QUAIL_VF_S,
+                    # 0.8 is the recommended starting level for Voice Focus. 1.0 removed
+                    # more background speech but also clipped quiet syllables of the
+                    # patient's own words, which the STT then guessed wrongly. Background
+                    # voices are now also kept out by the Voice Focus VAD above.
+                    # Raise toward 1.0 only if other voices still get through.
                     model_parameters=ai_coustics.ModelParameters(
-                        enhancement_level=1.0,
+                        enhancement_level=0.8,
                     ),
                 ),
             ),

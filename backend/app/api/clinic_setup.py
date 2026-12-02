@@ -44,14 +44,14 @@ def _audit(context: AuthContext, clinic_id: UUID, action: str, resource_type: st
 
 
 @router.get("/profile")
-async def get_clinic_setup_profile(clinic_id: UUID, context: AuthContext = Depends(require_clinic_role("clinic_admin"))):
+def get_clinic_setup_profile(clinic_id: UUID, context: AuthContext = Depends(require_clinic_role("clinic_admin"))):
     clinic = _clinic(clinic_id, context)
     return {"id": clinic.id, "name": clinic.name, "slug": clinic.slug, "email": clinic.email,
             "phone": clinic.phone, "address": clinic.address, "timezone": clinic.timezone}
 
 
 @router.patch("/profile")
-async def update_clinic_setup_profile(clinic_id: UUID, body: ClinicProfileUpdate, context: AuthContext = Depends(require_clinic_role("clinic_admin"))):
+def update_clinic_setup_profile(clinic_id: UUID, body: ClinicProfileUpdate, context: AuthContext = Depends(require_clinic_role("clinic_admin"))):
     clinic = _clinic(clinic_id, context)
     values = body.model_dump(exclude_unset=True)
     if any(key in values and values[key] is None for key in ("name", "timezone")):
@@ -71,7 +71,7 @@ async def update_clinic_setup_profile(clinic_id: UUID, body: ClinicProfileUpdate
 
 
 @router.get("/onboarding")
-async def get_clinic_onboarding_status(clinic_id: UUID, context: AuthContext = Depends(require_clinic_role("clinic_admin"))):
+def get_clinic_onboarding_status(clinic_id: UUID, context: AuthContext = Depends(require_clinic_role("clinic_admin"))):
     clinic = _clinic(clinic_id, context)
     repository = ClinicSetupRepository(context.db)
     hours = repository.list_business_hours(clinic_id)
@@ -91,7 +91,7 @@ async def get_clinic_onboarding_status(clinic_id: UUID, context: AuthContext = D
 
 
 @router.get("/appointments")
-async def list_setup_appointments(
+def list_setup_appointments(
     clinic_id: UUID,
     day: date | None = None,
     view: str = Query(default="all", pattern="^(all|upcoming|past)$"),
@@ -133,13 +133,13 @@ async def list_setup_appointments(
 
 
 @router.get("/business-hours")
-async def get_business_hours(clinic_id: UUID, context: AuthContext = Depends(require_clinic_role("clinic_admin"))):
+def get_business_hours(clinic_id: UUID, context: AuthContext = Depends(require_clinic_role("clinic_admin"))):
     _clinic(clinic_id, context)
     return ClinicSetupRepository(context.db).list_business_hours(clinic_id)
 
 
 @router.put("/business-hours")
-async def replace_business_hours(clinic_id: UUID, body: BusinessHoursReplace, context: AuthContext = Depends(require_clinic_role("clinic_admin"))):
+def replace_business_hours(clinic_id: UUID, body: BusinessHoursReplace, context: AuthContext = Depends(require_clinic_role("clinic_admin"))):
     _clinic(clinic_id, context)
     repository = ClinicSetupRepository(context.db)
     repository.replace_business_hours(clinic_id, [item.model_dump() for item in body.days])
@@ -149,13 +149,13 @@ async def replace_business_hours(clinic_id: UUID, body: BusinessHoursReplace, co
 
 
 @router.get("/rooms", response_model=list[RoomRead])
-async def list_clinic_rooms(clinic_id: UUID, include_inactive: bool = False, context: AuthContext = Depends(require_clinic_role("clinic_admin"))):
+def list_clinic_rooms(clinic_id: UUID, include_inactive: bool = False, context: AuthContext = Depends(require_clinic_role("clinic_admin"))):
     _clinic(clinic_id, context)
     return ClinicSetupRepository(context.db).list_rooms(clinic_id, active_only=not include_inactive)
 
 
 @router.post("/rooms", response_model=RoomRead, status_code=status.HTTP_201_CREATED)
-async def create_clinic_room(clinic_id: UUID, body: RoomCreate, context: AuthContext = Depends(require_clinic_role("clinic_admin"))):
+def create_clinic_room(clinic_id: UUID, body: RoomCreate, context: AuthContext = Depends(require_clinic_role("clinic_admin"))):
     _clinic(clinic_id, context)
     room = ClinicRoom(clinic_id=clinic_id, name=body.name.strip(), room_type=body.room_type)
     repository = ClinicSetupRepository(context.db)
@@ -172,7 +172,7 @@ async def create_clinic_room(clinic_id: UUID, body: RoomCreate, context: AuthCon
 
 
 @router.patch("/rooms/{room_id}", response_model=RoomRead)
-async def update_clinic_room(clinic_id: UUID, room_id: UUID, body: RoomUpdate, context: AuthContext = Depends(require_clinic_role("clinic_admin"))):
+def update_clinic_room(clinic_id: UUID, room_id: UUID, body: RoomUpdate, context: AuthContext = Depends(require_clinic_role("clinic_admin"))):
     _clinic(clinic_id, context)
     repository = ClinicSetupRepository(context.db)
     room = repository.get_room(clinic_id, room_id)
@@ -191,7 +191,7 @@ async def update_clinic_room(clinic_id: UUID, room_id: UUID, body: RoomUpdate, c
 
 
 @router.get("/doctors")
-async def list_setup_doctors(clinic_id: UUID, context: AuthContext = Depends(require_clinic_role("clinic_admin"))):
+def list_setup_doctors(clinic_id: UUID, context: AuthContext = Depends(require_clinic_role("clinic_admin"))):
     _clinic(clinic_id, context)
     return [{"staff_member_id": doctor.id, "full_name": doctor.full_name, "email": doctor.email}
             for doctor in ClinicSetupRepository(context.db).list_active_doctors(clinic_id)]

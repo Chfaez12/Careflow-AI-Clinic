@@ -19,7 +19,7 @@ router = APIRouter(prefix="/auth/platform", tags=["Platform Administration"])
 
 
 @router.get("/users")
-async def list_users(
+def list_users(
     search: str | None = Query(default=None, max_length=150),
     is_active: bool | None = None,
     limit: int = Query(default=50, ge=1, le=200),
@@ -33,7 +33,7 @@ async def list_users(
 
 
 @router.get("/users/{user_id}")
-async def get_user(user_id: UUID, context: AuthContext = Depends(require_platform_admin)):
+def get_user(user_id: UUID, context: AuthContext = Depends(require_platform_admin)):
     user = UserRepository(context.db).get(user_id)
     if user is None:
         raise HTTPException(status_code=404, detail="User not found.")
@@ -45,7 +45,7 @@ async def get_user(user_id: UUID, context: AuthContext = Depends(require_platfor
 
 
 @router.get("/clinics")
-async def list_clinics(
+def list_clinics(
     search: str | None = Query(default=None, max_length=150),
     is_active: bool | None = None,
     limit: int = Query(default=50, ge=1, le=200),
@@ -69,7 +69,7 @@ async def list_clinics(
 
 
 @router.get("/clinics/{clinic_id}")
-async def get_clinic(clinic_id: UUID, context: AuthContext = Depends(require_platform_admin)):
+def get_clinic(clinic_id: UUID, context: AuthContext = Depends(require_platform_admin)):
     clinic = ClinicRepository(context.db).get(clinic_id)
     if clinic is None:
         raise HTTPException(status_code=404, detail="Clinic not found.")
@@ -97,7 +97,7 @@ async def get_clinic(clinic_id: UUID, context: AuthContext = Depends(require_pla
 
 
 @router.get("/clinics/{clinic_id}/members")
-async def list_clinic_members(
+def list_clinic_members(
     clinic_id: UUID,
     context: AuthContext = Depends(require_platform_admin),
 ):
@@ -111,7 +111,7 @@ async def list_clinic_members(
 
 
 @router.delete("/clinics/{clinic_id}")
-async def delete_clinic(
+def delete_clinic(
     clinic_id: UUID,
     body: DeleteClinicRequest,
     context: AuthContext = Depends(require_platform_admin),
@@ -138,7 +138,7 @@ async def delete_clinic(
 
 
 @router.post("/clinics/{clinic_id}/restore")
-async def restore_clinic(
+def restore_clinic(
     clinic_id: UUID,
     body: DeleteClinicRequest,
     context: AuthContext = Depends(require_platform_admin),

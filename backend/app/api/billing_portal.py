@@ -59,7 +59,7 @@ def _claim_detail(repository: ClaimRepository, claim: Claim, patient) -> dict:
 
 
 @router.get("/dashboard")
-async def billing_dashboard(
+def billing_dashboard(
     clinic_id: UUID,
     context: AuthContext = Depends(require_clinic_role("billing_staff")),
 ):
@@ -77,7 +77,7 @@ async def billing_dashboard(
 
 
 @router.get("/claims", response_model=ClaimList)
-async def list_claims(
+def list_claims(
     clinic_id: UUID,
     claim_status: str | None = Query(default=None, alias="status", max_length=30),
     search: str | None = Query(default=None, max_length=150),
@@ -115,7 +115,7 @@ async def list_claims(
 
 
 @router.get("/eligible-visits")
-async def list_claimable_visits(
+def list_claimable_visits(
     clinic_id: UUID,
     search: str | None = Query(default=None, max_length=150),
     limit: int = Query(default=100, ge=1, le=200),
@@ -146,7 +146,7 @@ async def list_claimable_visits(
 
 
 @router.post("/claims", response_model=ClaimRead, status_code=status.HTTP_201_CREATED)
-async def create_claim(
+def create_claim(
     clinic_id: UUID,
     body: ClaimCreate,
     context: AuthContext = Depends(require_clinic_role("billing_staff")),
@@ -185,7 +185,7 @@ async def create_claim(
 
 
 @router.get("/claims/{claim_id}", response_model=ClaimDetailRead)
-async def get_claim(
+def get_claim(
     clinic_id: UUID,
     claim_id: UUID,
     context: AuthContext = Depends(require_clinic_role("billing_staff")),
@@ -212,7 +212,7 @@ async def get_claim(
 
 
 @router.patch("/claims/{claim_id}", response_model=ClaimRead)
-async def update_claim(
+def update_claim(
     clinic_id: UUID,
     claim_id: UUID,
     body: ClaimUpdate,
@@ -244,7 +244,7 @@ async def update_claim(
 
 
 @router.post("/claims/{claim_id}/submit", response_model=ClaimRead)
-async def submit_claim(
+def submit_claim(
     clinic_id: UUID,
     claim_id: UUID,
     context: AuthContext = Depends(require_clinic_role("billing_staff")),
@@ -284,7 +284,7 @@ async def submit_claim(
 
 
 @router.post("/claims/{claim_id}/mark-submitted", response_model=ClaimRead)
-async def mark_claim_submitted(
+def mark_claim_submitted(
     clinic_id: UUID,
     claim_id: UUID,
     body: ClaimSubmissionCreate,
@@ -313,7 +313,7 @@ async def mark_claim_submitted(
 
 
 @router.post("/claims/{claim_id}/reject", response_model=ClaimRead)
-async def reject_claim(
+def reject_claim(
     clinic_id: UUID,
     claim_id: UUID,
     body: ClaimRejectionCreate,
@@ -338,7 +338,7 @@ async def reject_claim(
 
 
 @router.post("/claims/{claim_id}/adjudicate", response_model=ClaimRead)
-async def adjudicate_claim(
+def adjudicate_claim(
     clinic_id: UUID,
     claim_id: UUID,
     body: ClaimAdjudicationCreate,
@@ -385,7 +385,7 @@ async def adjudicate_claim(
 
 
 @router.post("/claims/{claim_id}/payments", response_model=ClaimPaymentRead, status_code=status.HTTP_201_CREATED)
-async def record_patient_claim_payment(
+def record_patient_claim_payment(
     clinic_id: UUID,
     claim_id: UUID,
     body: ClaimPaymentCreate,
