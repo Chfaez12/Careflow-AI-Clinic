@@ -27,6 +27,7 @@ from app.repositories.clinics import ClinicRepository
 from app.repositories.doctor_portal import DoctorPortalRepository
 from app.repositories.patient_portal import PatientPortalRepository
 from app.repositories.staff_members import StaffMemberRepository
+from app.services.note_text import strip_ai_review_text
 from app.schemas.clinic_setup import DoctorAvailabilityCreate, DoctorAvailabilityRead
 from app.schemas.doctor_portal import (
     AISuggestionRead,
@@ -539,6 +540,9 @@ async def start_visit_scribe_session(
         raise HTTPException(status_code=409, detail="Start the consultation before starting the scribe.")
     if not visit.recording_consent or visit.recording_consent_at is None:
         raise HTTPException(status_code=409, detail="Record the patient's recording consent before starting the scribe.")
+    clinic = ClinicRepository(context.db).get(clinic_id)
+    if clinic is not None and not clinic.ai_scribe_enabled:
+        raise HTTPException(status_code=403, detail="The AI scribe is not available for this clinic.")
 
     required = (
         settings.scribe_livekit_url,
@@ -1078,7 +1082,8 @@ def decide_visit_suggestion(clinic_id: UUID, visit_id: UUID, suggestion_id: UUID
             versions = repository.list_notes(clinic_id, visit.id)
             repository.add(ClinicalNote(clinic_id=clinic_id, visit_id=visit.id, author_staff_id=staff.id,
                                         version=max((item.version for item in versions), default=0) + 1,
-                                        content=suggestion.content, status="draft"))
+                                        # The note itself must not carry the AI review banner.
+                                        content=strip_ai_review_text(suggestion.content), status="draft"))
         elif suggestion_type in {"prescription", "lab_order", "lab-order", "lab"}:
             draft = (suggestion.structured_data or {}).get("draft")
             if not isinstance(draft, dict):

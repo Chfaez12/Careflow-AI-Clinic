@@ -12,20 +12,22 @@ Code = Annotated[str, Field(min_length=1, max_length=30, pattern=r"^[A-Za-z0-9.-
 
 
 class ClaimCreate(BaseModel):
-    patient_id: UUID
+    # The visit identifies the patient; no separate patient field is needed.
     visit_id: UUID
+    billing_type: Literal["self_pay", "insurance"] = "self_pay"
+    amount: Decimal = Field(gt=0, max_digits=12, decimal_places=2)
+    # Insurance only:
     payer_name: str | None = Field(default=None, max_length=200)
     diagnosis_codes: list[Code] = Field(default_factory=list, max_length=20)
     procedure_codes: list[Code] = Field(default_factory=list, max_length=30)
-    amount: Decimal | None = Field(default=None, gt=0, max_digits=12, decimal_places=2)
 
 
 class ClaimUpdate(BaseModel):
-    payer_name: str | None = Field(default=None, max_length=200)
-    rejection_reason: str | None = Field(default=None, max_length=5000)
-    diagnosis_codes: list[Code] = Field(default_factory=list, max_length=20)
-    procedure_codes: list[Code] = Field(default_factory=list, max_length=30)
+    # The payer's rejection reason is recorded by the reject action only, never edited here.
     amount: Decimal | None = Field(default=None, gt=0, max_digits=12, decimal_places=2)
+    payer_name: str | None = Field(default=None, max_length=200)
+    diagnosis_codes: list[Code] | None = Field(default=None, max_length=20)
+    procedure_codes: list[Code] | None = Field(default=None, max_length=30)
 
 
 class ClaimSubmissionCreate(BaseModel):
@@ -72,6 +74,7 @@ class ClaimRead(BaseModel):
     clinic_id: UUID
     patient_id: UUID
     visit_id: UUID | None
+    billing_type: str = "insurance"
     payer_name: str | None
     payer_claim_id: str | None
     status: str

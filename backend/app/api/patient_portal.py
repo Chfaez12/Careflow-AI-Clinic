@@ -36,6 +36,7 @@ from app.services.scheduling_service import booking_fingerprint, validate_bookin
 from app.services.notification_service import notify_appointment_change, notify_users, staff_user
 from app.services.message_realtime import message_realtime_hub
 from app.services.portal_voice_assistant import respond_to_patient
+from app.services.note_text import strip_ai_review_text
 
 
 router = APIRouter(prefix="/auth/clinics/{clinic_id}/portal", tags=["Patient Portal"])
@@ -49,10 +50,12 @@ async def create_patient_voice_session(
     context: AuthContext = Depends(require_clinic_role("patient")),
 ):
     """Create a short-lived room token and privately dispatch the signed-in patient context."""
-    _get_linked_patient(clinic_id, context)
+    patient = _get_linked_patient(clinic_id, context)
     clinic = ClinicRepository(context.db).get(clinic_id)
     if clinic is None:
         raise HTTPException(status_code=404, detail="Clinic not found.")
+    if not clinic.voice_assistant_enabled:
+        raise HTTPException(status_code=403, detail="The voice assistant is not available for this clinic.")
     if not all((settings.livekit_url, settings.livekit_api_key, settings.livekit_api_secret)):
         raise HTTPException(status_code=503, detail="The voice assistant is not configured yet.")
 
@@ -98,6 +101,12 @@ async def create_patient_voice_session(
         logger.warning("Could not create patient voice session (%s)", type(exc).__name__)
         raise HTTPException(status_code=503, detail="Could not start the voice assistant. Please try again.") from exc
 
+    # Counted in the platform owner's per-clinic usage report.
+    _audit_portal_action(
+        PatientPortalRepository(context.db), clinic_id=clinic_id, patient_id=patient.id, context=context,
+        action="patient.portal.voice_session.started", resource_type="patient_voice_assistant",
+    )
+    context.db.commit()
     return {"server_url": settings.livekit_url, "participant_token": token}
 
 
@@ -263,7 +272,9 @@ def get_my_patient_portal(
             {
                 "id": item.id,
                 "visit_id": item.visit_id,
-                "content": item.content,
+                # Notes signed before the accept step stripped it may still carry the
+                # AI review banner and "(not stated)" reminders; patients never see them.
+                "content": strip_ai_review_text(item.content),
                 "signed_at": item.signed_at,
             }
             for item in records.signed_notes

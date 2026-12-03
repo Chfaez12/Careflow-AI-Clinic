@@ -154,20 +154,33 @@ def create_claim(
     staff = _get_billing_staff(clinic_id, context)
     visits = VisitRepository(context.db)
     visit = visits.get(clinic_id, body.visit_id)
-    if visit is None or visit.patient_id != body.patient_id:
-        raise HTTPException(status_code=404, detail="Visit was not found for this patient in the clinic.")
+    if visit is None:
+        raise HTTPException(status_code=404, detail="Visit was not found in this clinic.")
     if not visits.has_signed_note(clinic_id, visit.id):
-        raise HTTPException(status_code=409, detail="A signed clinical note is required before drafting a claim.")
-    claim = Claim(
-        clinic_id=clinic_id,
-        patient_id=body.patient_id,
-        visit_id=visit.id,
-        payer_name=body.payer_name,
-        diagnosis_codes=body.diagnosis_codes,
-        procedure_codes=body.procedure_codes,
-        amount=body.amount,
-        status="draft",
-    )
+        raise HTTPException(status_code=409, detail="A signed clinical note is required before billing a visit.")
+    existing = context.db.query(Claim.id).filter(
+        Claim.clinic_id == clinic_id, Claim.visit_id == visit.id, Claim.status != "void",
+    ).first()
+    if existing is not None:
+        raise HTTPException(status_code=409, detail="This visit already has a claim. Open it from the claim register.")
+    if body.billing_type == "self_pay":
+        # The patient pays the clinic directly: the whole amount is their balance at once.
+        claim = Claim(
+            clinic_id=clinic_id, patient_id=visit.patient_id, visit_id=visit.id,
+            billing_type="self_pay", amount=body.amount,
+            patient_responsibility=body.amount, payer_paid_amount=0, adjustment_amount=0,
+            diagnosis_codes=[], procedure_codes=[], status="awaiting_payment",
+        )
+    else:
+        payer_name = (body.payer_name or "").strip()
+        if not payer_name:
+            raise HTTPException(status_code=422, detail="Enter the insurer or payer name for an insurance claim.")
+        claim = Claim(
+            clinic_id=clinic_id, patient_id=visit.patient_id, visit_id=visit.id,
+            billing_type="insurance", payer_name=payer_name,
+            diagnosis_codes=body.diagnosis_codes, procedure_codes=body.procedure_codes,
+            amount=body.amount, status="draft",
+        )
     ClaimRepository(context.db).add(claim)
     context.db.flush()
     AuditEventRepository(context.db).record(
@@ -177,7 +190,7 @@ def create_claim(
         action="claim.created_by_billing",
         resource_type="claim",
         resource_id=str(claim.id),
-        details={"source": "billing_portal", "staff_member_id": str(staff.id)},
+        details={"source": "billing_portal", "billing_type": claim.billing_type, "staff_member_id": str(staff.id)},
     )
     context.db.commit()
     context.db.refresh(claim)
@@ -222,9 +235,21 @@ def update_claim(
     claim = ClaimRepository(context.db).get(clinic_id, claim_id)
     if claim is None:
         raise HTTPException(status_code=404, detail="Claim not found in this clinic.")
-    if claim.status not in {"draft", "rejected"}:
-        raise HTTPException(status_code=409, detail="Only draft or rejected claims can be edited.")
-    values = body.model_dump(exclude_unset=True)
+    values = {key: value for key, value in body.model_dump(exclude_unset=True).items() if value is not None}
+    if claim.billing_type == "self_pay":
+        # Only the amount applies, and only until the patient starts paying.
+        if claim.status != "awaiting_payment" or ClaimRepository(context.db).patient_payment_total(clinic_id, claim.id):
+            raise HTTPException(status_code=409, detail="A self-pay bill can only be changed before any payment is recorded.")
+        values = {key: value for key, value in values.items() if key == "amount"}
+        if values:
+            claim.patient_responsibility = values["amount"]
+    else:
+        if claim.status not in {"draft", "rejected"}:
+            raise HTTPException(status_code=409, detail="Only draft or returned insurance claims can be edited.")
+        if "payer_name" in values:
+            values["payer_name"] = values["payer_name"].strip()
+            if not values["payer_name"]:
+                raise HTTPException(status_code=422, detail="The payer name cannot be empty.")
     if not values:
         raise HTTPException(status_code=422, detail="Provide at least one claim field to update.")
     for key, value in values.items():
@@ -247,65 +272,68 @@ def update_claim(
 def submit_claim(
     clinic_id: UUID,
     claim_id: UUID,
+    body: ClaimSubmissionCreate,
     context: AuthContext = Depends(require_clinic_role("billing_staff")),
 ):
+    """Record that the insurance claim was sent to the payer, with the payer's reference.
+
+    There is no automatic payer integration, so this is one step: send the claim to
+    the insurer, then save the reference they gave. ("queued" claims from before this
+    change are accepted too.)
+    """
     staff = _get_billing_staff(clinic_id, context)
-    repository = ClaimRepository(context.db)
-    claim = repository.get(clinic_id, claim_id)
+    claim = ClaimRepository(context.db).get(clinic_id, claim_id, for_update=True)
     if claim is None:
         raise HTTPException(status_code=404, detail="Claim not found in this clinic.")
-    if claim.status not in {"draft", "rejected"}:
-        raise HTTPException(status_code=409, detail="This claim has already been queued or submitted.")
+    if claim.billing_type != "insurance":
+        raise HTTPException(status_code=409, detail="Self-pay bills are not submitted to a payer.")
+    if claim.status not in {"draft", "rejected", "queued"}:
+        raise HTTPException(status_code=409, detail="This claim has already been submitted.")
     if claim.amount is None or claim.amount <= 0:
-        raise HTTPException(status_code=409, detail="Enter a claim amount greater than zero before queuing it.")
+        raise HTTPException(status_code=409, detail="Enter a claim amount greater than zero before submitting it.")
+    if not (claim.payer_name or "").strip():
+        raise HTTPException(status_code=409, detail="Enter the payer name before submitting the claim.")
     if claim.visit_id is None or not VisitRepository(context.db).has_signed_note(clinic_id, claim.visit_id):
         raise HTTPException(status_code=409, detail="A signed clinical note is required before submitting a claim.")
-    claim.status = "queued"
+    payer_claim_id = body.payer_claim_id.strip()
+    if not payer_claim_id:
+        raise HTTPException(status_code=422, detail="Enter the payer's submission reference.")
+    claim.payer_claim_id = payer_claim_id
+    claim.submitted_at = datetime.now(timezone.utc)
     claim.rejection_reason = None
-    context.db.add(OutboxEvent(
-        clinic_id=clinic_id,
-        event_type="claim.submission.requested",
-        aggregate_type="claim",
-        aggregate_id=str(claim.id),
-        payload={"claim_id": str(claim.id), "patient_id": str(claim.patient_id)},
-    ))
+    claim.status = "submitted"
     AuditEventRepository(context.db).record(
-        clinic_id=clinic_id,
-        actor_user_id=context.user.id,
-        patient_id=claim.patient_id,
-        action="claim.queued_for_submission",
-        resource_type="claim",
-        resource_id=str(claim.id),
-        details={"source": "billing_portal", "staff_member_id": str(staff.id)},
+        clinic_id=clinic_id, actor_user_id=context.user.id, patient_id=claim.patient_id,
+        action="claim.submitted", resource_type="claim", resource_id=str(claim.id),
+        details={"payer_claim_id": payer_claim_id, "staff_member_id": str(staff.id)},
     )
     context.db.commit()
     context.db.refresh(claim)
     return claim
 
 
-@router.post("/claims/{claim_id}/mark-submitted", response_model=ClaimRead)
-def mark_claim_submitted(
+@router.post("/claims/{claim_id}/cancel", response_model=ClaimRead)
+def cancel_claim(
     clinic_id: UUID,
     claim_id: UUID,
-    body: ClaimSubmissionCreate,
     context: AuthContext = Depends(require_clinic_role("billing_staff")),
 ):
+    """Cancel a claim created by mistake. Only before it is submitted or paid; the visit
+    can then be billed again."""
     staff = _get_billing_staff(clinic_id, context)
-    claim = ClaimRepository(context.db).get(clinic_id, claim_id)
+    repository = ClaimRepository(context.db)
+    claim = repository.get(clinic_id, claim_id, for_update=True)
     if claim is None:
         raise HTTPException(status_code=404, detail="Claim not found in this clinic.")
-    if claim.status != "queued":
-        raise HTTPException(status_code=409, detail="Only queued claims can be marked as submitted.")
-    payer_claim_id = body.payer_claim_id.strip()
-    if not payer_claim_id:
-        raise HTTPException(status_code=422, detail="Enter the payer's submission reference.")
-    claim.payer_claim_id = payer_claim_id
-    claim.submitted_at = datetime.now(timezone.utc)
-    claim.status = "submitted"
+    if claim.status not in {"draft", "rejected", "queued", "awaiting_payment"}:
+        raise HTTPException(status_code=409, detail="Only unsent claims or unpaid self-pay bills can be cancelled.")
+    if repository.patient_payment_total(clinic_id, claim.id):
+        raise HTTPException(status_code=409, detail="This bill already has payments and cannot be cancelled.")
+    claim.status = "void"
     AuditEventRepository(context.db).record(
         clinic_id=clinic_id, actor_user_id=context.user.id, patient_id=claim.patient_id,
-        action="claim.marked_submitted", resource_type="claim", resource_id=str(claim.id),
-        details={"payer_claim_id": payer_claim_id, "staff_member_id": str(staff.id)},
+        action="claim.cancelled", resource_type="claim", resource_id=str(claim.id),
+        details={"staff_member_id": str(staff.id)},
     )
     context.db.commit()
     context.db.refresh(claim)
@@ -323,8 +351,8 @@ def reject_claim(
     claim = ClaimRepository(context.db).get(clinic_id, claim_id)
     if claim is None:
         raise HTTPException(status_code=404, detail="Claim not found in this clinic.")
-    if claim.status not in {"queued", "submitted"}:
-        raise HTTPException(status_code=409, detail="Only queued or submitted claims can be rejected.")
+    if claim.billing_type != "insurance" or claim.status not in {"queued", "submitted"}:
+        raise HTTPException(status_code=409, detail="Only submitted insurance claims can be returned.")
     claim.status = "rejected"
     claim.rejection_reason = body.reason.strip()
     AuditEventRepository(context.db).record(
@@ -348,8 +376,8 @@ def adjudicate_claim(
     claim = ClaimRepository(context.db).get(clinic_id, claim_id)
     if claim is None:
         raise HTTPException(status_code=404, detail="Claim not found in this clinic.")
-    if claim.status != "submitted":
-        raise HTTPException(status_code=409, detail="Only submitted claims can be adjudicated.")
+    if claim.billing_type != "insurance" or claim.status != "submitted":
+        raise HTTPException(status_code=409, detail="Only submitted insurance claims can get a payer decision.")
     if claim.amount is None:
         raise HTTPException(status_code=409, detail="Add the claim amount before recording the payer's decision.")
     allocation = body.payer_paid_amount + body.patient_responsibility + body.adjustment_amount
@@ -396,8 +424,11 @@ def record_patient_claim_payment(
     claim = repository.get(clinic_id, claim_id, for_update=True)
     if claim is None:
         raise HTTPException(status_code=404, detail="Claim not found in this clinic.")
-    if claim.status not in {"adjudicated", "partially_paid", "denied"}:
-        raise HTTPException(status_code=409, detail="Record patient payments after the payer's decision is recorded.")
+    if claim.status not in {"awaiting_payment", "adjudicated", "partially_paid", "denied"}:
+        raise HTTPException(
+            status_code=409,
+            detail="Record patient payments on a self-pay bill, or after the payer's decision on an insurance claim.",
+        )
     received_at = body.received_at or datetime.now(timezone.utc)
     if received_at.tzinfo is None or received_at.utcoffset() is None:
         raise HTTPException(status_code=422, detail="received_at must include a timezone offset.")

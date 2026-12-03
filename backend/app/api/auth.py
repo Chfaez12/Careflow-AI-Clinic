@@ -1,5 +1,6 @@
 """Signup, login, session, password, and profile endpoints."""
 
+import logging
 import hmac
 from datetime import datetime, timezone
 from uuid import UUID
@@ -46,6 +47,8 @@ from app.services.auth_service import auth_request, delete_auth_user, verify_tot
 
 
 router = APIRouter(prefix="/auth", tags=["Authentication"])
+
+logger = logging.getLogger(__name__)
 ACCESS_COOKIE = "careflow_access_token"
 REFRESH_COOKIE = "careflow_refresh_token"
 REFRESH_COOKIE_MAX_AGE = 60 * 60 * 24 * 30
@@ -82,7 +85,12 @@ def _clear_session_cookies(response: Response) -> None:
 
 def _auth_user(data: dict) -> dict:
     user = data.get("user")
+    if not isinstance(user, dict) and data.get("id") and (data.get("email") or data.get("aud")):
+        # With "Confirm email" on, Supabase's signup returns the user object itself,
+        # with no session, instead of {"user": ..., "session": ...}.
+        user = data
     if not isinstance(user, dict) or not user.get("id"):
+        logger.error("Supabase Auth response had no user identity (keys=%s)", sorted(data)[:12])
         raise HTTPException(status_code=502, detail="Supabase Auth did not return a user identity.")
     return user
 
@@ -151,6 +159,7 @@ async def _create_clinic_signup(body: ClinicSignupRequest, db: Session, response
         db.refresh(clinic)
         result = session_result(data, profile, [membership])
         result["clinic"] = {"id": clinic.id, "name": clinic.name, "slug": clinic.slug}
+        logger.info("Clinic registered (clinic=%s, admin=%s)", clinic.id, user_id)
         _set_session_cookies(response, data)
         return result
     except IntegrityError as exc:
@@ -167,6 +176,7 @@ async def _create_clinic_signup(body: ClinicSignupRequest, db: Session, response
         raise HTTPException(status_code=409, detail=detail) from exc
     except Exception as exc:
         db.rollback()
+        logger.exception("Clinic signup failed after the account was created; rolling back (user=%s)", user_id)
         await delete_auth_user(str(user_id))
         raise HTTPException(status_code=500, detail="Could not create the clinic account.") from exc
 
@@ -231,6 +241,7 @@ async def bootstrap_super_admin(
         db.rollback()
         await delete_auth_user(str(profile.id))
         raise HTTPException(status_code=409, detail="Could not create the initial super admin.") from exc
+    logger.warning("Initial platform owner created through bootstrap (user=%s)", profile.id)
     _set_session_cookies(response, data)
     return session_result(data, profile, [])
 
@@ -242,10 +253,15 @@ async def login(body: LoginRequest, request: Request, response: Response, db: Se
         (rate_limit.ip_key("login", request), rate_limit.LOGIN_PER_IP),
         (account, rate_limit.LOGIN_PER_ACCOUNT),
     )
-    data = await auth_request(
-        "token?grant_type=password",
-        payload={"email": str(body.email), "password": body.password},
-    )
+    try:
+        data = await auth_request(
+            "token?grant_type=password",
+            payload={"email": str(body.email), "password": body.password},
+        )
+    except HTTPException as exc:
+        # Never log the email or password; the status is enough to spot attacks in volume.
+        logger.info("Login rejected by the identity provider (status=%s)", exc.status_code)
+        raise
     rate_limit.clear(account)
     auth_user = _auth_user(data)
     users = UserRepository(db)
@@ -263,6 +279,7 @@ async def login(body: LoginRequest, request: Request, response: Response, db: Se
         raise HTTPException(status_code=403, detail="No clinic membership is assigned to this account.")
     if profile.mfa_enabled:
         if not profile.mfa_factor_id:
+            logger.warning("Login blocked: MFA enabled without a factor (user=%s)", profile.id)
             raise HTTPException(status_code=403, detail="Authenticator setup needs account recovery. Contact support.")
         challenge = await auth_request(
             f"factors/{profile.mfa_factor_id}/challenge", access_token=data.get("access_token")
@@ -271,12 +288,14 @@ async def login(body: LoginRequest, request: Request, response: Response, db: Se
         if not challenge_id:
             raise HTTPException(status_code=502, detail="Could not start the authenticator challenge.")
         _set_session_cookies(response, data)
+        logger.info("Password accepted, waiting for authenticator code (user=%s)", profile.id)
         return {
             "mfa_required": True,
             "factor_id": profile.mfa_factor_id,
             "challenge_id": challenge_id,
         }
     _set_session_cookies(response, data)
+    logger.info("Login succeeded (user=%s)", profile.id)
     return session_result(data, profile, memberships)
 
 
@@ -341,7 +360,11 @@ async def verify_totp(
         raise HTTPException(status_code=403, detail="This authenticator challenge does not belong to your account.")
     # body.challenge_id is still accepted from the client but not used: the challenge
     # is recreated next to the verify call so both reach Supabase from the same IP.
-    data = await verify_totp_code(body.factor_id, body.code, context.access_token)
+    try:
+        data = await verify_totp_code(body.factor_id, body.code, context.access_token)
+    except HTTPException as exc:
+        logger.info("Authenticator code rejected (user=%s, status=%s)", context.user.id, exc.status_code)
+        raise
     rate_limit.clear(mfa_account)
     if not data.get("access_token") or not data.get("refresh_token"):
         raise HTTPException(status_code=502, detail="Authenticator verification did not return a secure session.")
@@ -350,6 +373,9 @@ async def verify_totp(
         context.user.mfa_factor_id = body.factor_id
         context.user.mfa_pending_factor_id = None
         context.db.commit()
+        logger.info("Two-step verification turned on (user=%s)", context.user.id)
+    else:
+        logger.info("Authenticator code accepted (user=%s)", context.user.id)
     memberships = MembershipRepository(context.db).list_for_user(context.user.id)
     _set_session_cookies(response, data)
     return session_result(data, context.user, memberships)
@@ -380,6 +406,7 @@ async def disable_totp(
     context.user.mfa_factor_id = None
     context.user.mfa_pending_factor_id = None
     context.db.commit()
+    logger.info("Two-step verification turned off (user=%s)", context.user.id)
     _set_session_cookies(response, session)
     return {"enabled": False}
 
@@ -482,9 +509,11 @@ async def request_password_reset(body: EmailRequest, request: Request):
 
 @router.put("/password")
 async def update_password(body: PasswordUpdateRequest, context: AuthContext = Depends(get_mfa_context)):
-    return await auth_request(
+    result = await auth_request(
         "user", method="PUT", payload={"password": body.password}, access_token=context.access_token
     )
+    logger.info("Password changed (user=%s)", context.user.id)
+    return result
 
 
 @router.get("/my-profile")

@@ -1,5 +1,6 @@
 """Private service-to-service transcript ingestion for the LiveKit doctor scribe."""
 
+import logging
 import hmac
 from datetime import datetime, timedelta, timezone
 from uuid import UUID
@@ -14,6 +15,7 @@ from app.models.ai_suggestion import AISuggestion
 from app.models.audit_event import AuditEvent
 from app.models.visit_scribe_session import VisitTranscriptSegment
 from app.repositories.doctor_portal import DoctorPortalRepository
+from app.services.draft_dedupe import merge_lab_orders, merge_prescriptions, name_keys
 from app.schemas.visit_scribe import (
     ScribeDraftBundle,
     ScribeDraftResult,
@@ -23,6 +25,8 @@ from app.schemas.visit_scribe import (
 )
 
 router = APIRouter(prefix="/internal/visit-scribe", tags=["Internal Visit Scribe"])
+
+logger = logging.getLogger(__name__)
 
 
 @router.post(
@@ -40,6 +44,7 @@ def ingest_transcript_segment(
     if expected is None or not x_scribe_ingest_token or not hmac.compare_digest(
         x_scribe_ingest_token, expected.get_secret_value()
     ):
+        logger.warning("Scribe transcript rejected: invalid service credentials (session=%s)", session_id)
         raise HTTPException(status_code=401, detail="Invalid scribe service credentials.")
 
     repository = DoctorPortalRepository(db)
@@ -64,6 +69,7 @@ def ingest_transcript_segment(
         or visit.recording_consent_at is None
         or not visit_can_receive_transcript
     ):
+        logger.info("Scribe transcript refused: ingestion closed (session=%s)", session_id)
         raise HTTPException(status_code=409, detail="Transcript ingestion is closed for this visit.")
 
     text = body.text.strip()
@@ -169,6 +175,7 @@ def create_scribe_drafts(
         or visit.recording_consent_at is None
         or not (visit.status.casefold() in {"arrived", "in_room", "in_progress"} or recently_completed)
     ):
+        logger.info("Scribe drafts refused: visit closed (session=%s)", session_id)
         raise HTTPException(status_code=409, detail="Draft generation is closed for this visit.")
 
     source_key = str(scribe.id)
@@ -200,17 +207,28 @@ def create_scribe_drafts(
             f"{name}:\n{value}" for name, value in sections
         )
         candidates.append(("note", content, {"draft": body.note.model_dump()}))
-    for prescription in body.prescriptions:
-        draft = prescription.model_dump()
-        content = (
-            "DRAFT prescription suggestion — verify medication, dose, route, and frequency before saving.\n"
-            f"Medication: {draft['medication_name']}\nDose: {draft['dose']}\n"
-            f"Route: {draft['route']}\nFrequency: {draft['frequency']}"
-        )
-        candidates.append(("prescription", content, {"draft": draft}))
-    for prescription in body.incomplete_prescriptions:
-        draft = prescription.model_dump()
-        missing = prescription.missing_fields()
+    # One draft per medicine and per test, even if the model named it twice ("Paracetamol"
+    # and "Paracetamol 500 mg", or in both prescription lists), and nothing already
+    # suggested for this visit is suggested again.
+    already_suggested_meds: list[set[str]] = []
+    already_suggested_tests: list[set[str]] = []
+    for item in suggestions:
+        draft = (item.structured_data or {}).get("draft") or {}
+        if item.suggestion_type == "prescription":
+            already_suggested_meds.append(name_keys(draft.get("medication_name")))
+        elif item.suggestion_type == "lab_order":
+            already_suggested_tests.append(name_keys(draft.get("test_name")))
+    medicines = merge_prescriptions(
+        [item.model_dump() for item in body.prescriptions]
+        + [item.model_dump() for item in body.incomplete_prescriptions]
+    )
+    skipped_duplicates = 0
+    for draft in medicines:
+        keys = name_keys(draft.get("medication_name"))
+        if keys and any(keys & existing for existing in already_suggested_meds):
+            skipped_duplicates += 1
+            continue
+        missing = [field for field in ("dose", "route", "frequency") if not (draft.get(field) or "").strip()]
         if not missing:
             content = (
                 "DRAFT prescription suggestion — verify medication, dose, route, and frequency before saving.\n"
@@ -230,13 +248,18 @@ def create_scribe_drafts(
             f"Route: {shown('route')}\nFrequency: {shown('frequency')}"
         )
         candidates.append(("prescription", content, {"draft": draft, "incomplete": True, "missing_fields": missing}))
-    for lab_order in body.lab_orders:
-        draft = lab_order.model_dump()
+    for draft in merge_lab_orders([item.model_dump() for item in body.lab_orders]):
+        keys = name_keys(draft.get("test_name"))
+        if keys and any(keys & existing for existing in already_suggested_tests):
+            skipped_duplicates += 1
+            continue
         content = (
             "DRAFT lab-order suggestion — requires clinician review.\n"
             f"Test: {draft['test_name']}\nPriority: {draft['priority']}"
         )
         candidates.append(("lab_order", content, {"draft": draft}))
+    if skipped_duplicates:
+        logger.info("Scribe drafts: skipped %d duplicate item(s) (session=%s)", skipped_duplicates, scribe.id)
 
     for suggestion_type, content, structured in candidates:
         structured.update({
@@ -273,6 +296,7 @@ def create_scribe_drafts(
         details={"model_name": body.model_name, "suggestion_count": len(generated_ids)},
     ))
     db.commit()
+    logger.info("Scribe drafts saved (session=%s, suggestions=%d)", scribe.id, len(generated_ids))
     return ScribeDraftResult(
         session_id=scribe.id,
         generation_status=scribe.draft_generation_status,

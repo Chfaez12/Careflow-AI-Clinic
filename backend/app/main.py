@@ -1,9 +1,18 @@
 import asyncio
+import logging
 from contextlib import asynccontextmanager, suppress
 
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
 
+from app.core.logging import configure_logging, get_request_id
+
+# Configure logging before the routers are imported, so every module logger uses it.
+configure_logging()
+logger = logging.getLogger("careflow")
+
+from app.api.announcements import router as announcements_router
 from app.api.auth import router as auth_router
 from app.api.audit_log import router as audit_log_router
 from app.api.billing_portal import router as billing_portal_router
@@ -32,16 +41,33 @@ from app.services.appointment_outcomes import run_appointment_outcome_sweeper
 
 @asynccontextmanager
 async def lifespan(_: FastAPI):
+    logger.info("CareFlow API starting (environment=%s)", settings.environment)
     outcome_task = asyncio.create_task(run_appointment_outcome_sweeper())
     try:
         yield
     finally:
+        logger.info("CareFlow API shutting down")
         outcome_task.cancel()
         with suppress(asyncio.CancelledError):
             await outcome_task
 
 
 app = FastAPI(title=settings.app_name, lifespan=lifespan)
+
+
+@app.exception_handler(Exception)
+async def unhandled_error(_: Request, exc: Exception):
+    # Logged (with traceback) by the request middleware. The client gets a reference
+    # id to quote to support instead of internal error details.
+    request_id = get_request_id()
+    return JSONResponse(
+        status_code=500,
+        content={
+            "detail": f"Something went wrong on our side. Reference: {request_id}",
+            "request_id": request_id,
+        },
+        headers={"X-Request-ID": request_id},
+    )
 
 allowed_origins = {
     origin.strip().rstrip("/")
@@ -52,6 +78,7 @@ if settings.frontend_url.strip():
     allowed_origins.add(settings.frontend_url.strip().rstrip("/"))
 
 app.include_router(auth_router)
+app.include_router(announcements_router)
 app.include_router(audit_log_router)
 app.include_router(clinic_members_router)
 app.include_router(clinic_messages_router)
@@ -80,6 +107,7 @@ app = CORSMiddleware(
     allow_origins=sorted(allowed_origins),
     allow_credentials=True,
     allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
-    allow_headers=["Authorization", "Content-Type", "X-Bootstrap-Key", "Idempotency-Key"],
+    allow_headers=["Authorization", "Content-Type", "X-Bootstrap-Key", "Idempotency-Key", "X-Request-ID"],
+    expose_headers=["X-Request-ID"],
 )
 

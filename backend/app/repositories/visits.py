@@ -45,6 +45,7 @@ class VisitRepository:
             ~exists().where(
                 Claim.clinic_id == clinic_id,
                 Claim.visit_id == Visit.id,
+                Claim.status != "void",  # a cancelled claim frees the visit to be billed again
             ),
         )
         if search and search.strip():

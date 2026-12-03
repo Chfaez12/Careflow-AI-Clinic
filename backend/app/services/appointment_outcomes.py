@@ -14,6 +14,9 @@ logger = logging.getLogger(__name__)
 NO_SHOW_GRACE_PERIOD = timedelta(minutes=15)
 SWEEP_INTERVAL_SECONDS = 60
 
+# Heartbeat for the platform System health page (per API process).
+SWEEPER_STATE: dict = {"last_run_at": None, "last_error": None, "last_marked": 0}
+
 
 def mark_overdue_appointments_not_attended() -> int:
     """Persist no-show status for appointments past the grace period with no Visit."""
@@ -62,7 +65,9 @@ async def run_appointment_outcome_sweeper() -> None:
     """Run the no-show reconciliation loop for this API process."""
     while True:
         try:
-            await asyncio.to_thread(mark_overdue_appointments_not_attended)
-        except Exception:
+            marked = await asyncio.to_thread(mark_overdue_appointments_not_attended)
+            SWEEPER_STATE.update(last_run_at=datetime.now(timezone.utc), last_error=None, last_marked=marked)
+        except Exception as exc:
+            SWEEPER_STATE.update(last_run_at=datetime.now(timezone.utc), last_error=type(exc).__name__)
             logger.exception("Could not reconcile overdue appointment outcomes")
         await asyncio.sleep(SWEEP_INTERVAL_SECONDS)

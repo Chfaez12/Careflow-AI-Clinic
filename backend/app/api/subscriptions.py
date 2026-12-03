@@ -14,6 +14,7 @@ from fastapi import APIRouter, Depends, Header, HTTPException, Request
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
+from app.services.subscription_access import effective_status, is_manual_trial
 from app.core.config import settings
 from app.db import get_db
 from app.dependencies.auth import AuthContext, require_clinic_role
@@ -56,7 +57,9 @@ async def create_checkout_session(
         raise HTTPException(status_code=404, detail="Clinic not found.")
     repository = SubscriptionRepository(context.db)
     subscription = repository.get_for_clinic(clinic_id)
-    if subscription and subscription.status in {"active", "trialing", "past_due", "unpaid"}:
+    # A trial granted by the platform owner is not a Stripe subscription: the clinic
+    # must still be able to subscribe during or after it.
+    if subscription and subscription.status in {"active", "trialing", "past_due", "unpaid"} and not is_manual_trial(subscription):
         raise HTTPException(status_code=409, detail="This clinic already has a subscription. Manage it from the billing portal.")
     if subscription and subscription.stripe_checkout_session_id:
         async with httpx.AsyncClient(timeout=20) as client:
@@ -155,7 +158,8 @@ def get_subscription(
         return {"clinic_id": clinic_id, "status": "not_subscribed", "plan_interval": None}
     return {
         "clinic_id": record.clinic_id,
-        "status": record.status,
+        "status": effective_status(record),
+        "manual_trial": is_manual_trial(record),
         "plan_interval": record.plan_interval,
         "current_period_end": record.current_period_end,
         "cancel_at_period_end": record.cancel_at_period_end,
@@ -195,10 +199,10 @@ async def sync_subscription_from_stripe(
             record.stripe_checkout_session_id = None
             record.stripe_checkout_idempotency_key = None
             context.db.commit()
-            return await get_subscription(clinic_id, context)
+            return get_subscription(clinic_id, context)
         if checkout_state == "open":
             return {
-                **(await get_subscription(clinic_id, context)),
+                **get_subscription(clinic_id, context),
                 "checkout_pending": True,
                 "checkout_url": checkout_url,
             }
@@ -217,7 +221,7 @@ async def sync_subscription_from_stripe(
         raise HTTPException(status_code=502, detail="Could not retrieve the clinic subscription from Stripe.")
     _sync_subscription(context.db, response.json(), "customer.subscription.updated")
     context.db.commit()
-    refreshed = await get_subscription(clinic_id, context)
+    refreshed = get_subscription(clinic_id, context)
     return {
         **refreshed,
         "checkout_pending": bool(
@@ -258,7 +262,7 @@ async def schedule_subscription_cancellation(
     if not record or not record.stripe_subscription_id:
         raise HTTPException(status_code=409, detail="This clinic has no Stripe subscription to cancel.")
     if record.cancel_at_period_end:
-        return await get_subscription(clinic_id, context)
+        return get_subscription(clinic_id, context)
     async with httpx.AsyncClient(timeout=20) as client:
         response = await client.post(
             f"https://api.stripe.com/v1/subscriptions/{record.stripe_subscription_id}",
@@ -269,7 +273,7 @@ async def schedule_subscription_cancellation(
         raise HTTPException(status_code=502, detail="Stripe could not schedule subscription cancellation.")
     _sync_subscription(context.db, response.json(), "customer.subscription.updated")
     context.db.commit()
-    return await get_subscription(clinic_id, context)
+    return get_subscription(clinic_id, context)
 
 
 @router.post("/{clinic_id}/resume")
@@ -293,7 +297,7 @@ async def resume_subscription(
         raise HTTPException(status_code=502, detail="Stripe could not resume this subscription.")
     _sync_subscription(context.db, response.json(), "customer.subscription.updated")
     context.db.commit()
-    return await get_subscription(clinic_id, context)
+    return get_subscription(clinic_id, context)
 
 
 @router.get("/{clinic_id}/invoices")

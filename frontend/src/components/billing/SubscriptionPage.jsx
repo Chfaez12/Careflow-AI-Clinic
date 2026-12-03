@@ -123,13 +123,13 @@ export function SubscriptionPage({ data, clinicId, reload, notify }) {
         {data?.current_period_end&&<div><span className="subscription-label">Current period ends</span><strong>{new Intl.DateTimeFormat(undefined,{dateStyle:'medium'}).format(new Date(data.current_period_end))}</strong></div>}
       {data?.cancel_at_period_end&&<p className="subscription-note cancellation-scheduled">Cancellation is scheduled for {data.current_period_end?new Intl.DateTimeFormat(undefined,{dateStyle:'long'}).format(new Date(data.current_period_end)):'the end of this billing period'}. Your clinic keeps access until then, and you can resume at any time before that.</p>}
       </div>
-      {active&&!data?.cancel_at_period_end&&<p className="subscription-note">Your subscription is active. You can update payment details, switch between monthly and yearly billing, or cancel at the end of this period.</p>}
+      {data?.manual_trial&&active&&<p className="subscription-note">Your clinic is on a free trial until {data.current_period_end?new Intl.DateTimeFormat(undefined,{dateStyle:'medium'}).format(new Date(data.current_period_end)):'further notice'}. Choose a plan below to keep access after it ends.</p>}{active&&!data?.manual_trial&&!data?.cancel_at_period_end&&<p className="subscription-note">Your subscription is active. You can update payment details, switch between monthly and yearly billing, or cancel at the end of this period.</p>}
     </Panel>
     {data?.checkout_pending&&<Panel title="Checkout in progress" subtitle="We’re checking your open checkout to prevent a duplicate payment.">
       <p className="subscription-note">Don’t start another payment while this checkout is open. Refresh to see its latest status.</p>
       {resumeCheckoutUrl&&<a className="button button-primary subscription-resume" href={resumeCheckoutUrl}>Resume existing checkout</a>}
     </Panel>}
-    {!active&&!data?.checkout_pending&&<>
+    {(!active||data?.manual_trial)&&!data?.checkout_pending&&<>
       <div className="subscription-plan-grid">
         {plans.map(plan=><article className="subscription-plan-card" key={plan.interval}>
           <div className="subscription-plan-top"><div><span className="eyebrow muted-eyebrow">CAREFlow CLINIC</span><h2>{plan.name}</h2></div><span className="subscription-plan-mark">✳</span></div>

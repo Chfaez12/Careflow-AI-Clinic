@@ -12,6 +12,7 @@ from app.repositories.staff_members import StaffMemberRepository
 from app.repositories.subscriptions import SubscriptionRepository
 from app.repositories.users import UserRepository
 from app.services.auth_service import get_supabase_user
+from app.services.subscription_access import subscription_grants_access
 from app.services.live_access import mfa_satisfied, origin_allowed, watch_session
 from app.services.message_realtime import message_realtime_hub, send_message_events
 
@@ -41,7 +42,7 @@ def _has_message_access(clinic_id: UUID, user_id: UUID, claims: dict) -> bool:
         )
         if allowed:
             subscription = SubscriptionRepository(db).get_for_clinic(clinic_id)
-            allowed = bool(subscription and subscription.status in {"active", "trialing"})
+            allowed = subscription_grants_access(subscription)
         if allowed and membership.role == "patient":
             return membership.patient_id is not None
         if allowed and membership.role in STAFF_ROLES:

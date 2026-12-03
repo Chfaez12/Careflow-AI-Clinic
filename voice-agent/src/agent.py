@@ -44,14 +44,6 @@ _OPENING_GREETINGS = (
 )
 _last_opening_greeting: str | None = None
 
-
-# ---------------------------------------------------------------------------
-# Emergency safety net
-# ---------------------------------------------------------------------------
-# The LLM is also told to handle emergencies, but a model can miss one inside a
-# long sentence. This fixed check runs on every patient turn (voice and typed)
-# BEFORE the model replies, and answers with a fixed message when it matches.
-# It errs on the side of caution: a false alarm only costs one extra sentence.
 _EMERGENCY_PATTERNS = tuple(re.compile(p, re.IGNORECASE) for p in (
     r"\bchest (pain|pressure|tightness)\b",
     r"\bheart attack\b",
@@ -71,7 +63,7 @@ _SELF_HARM_PATTERNS = tuple(re.compile(p, re.IGNORECASE) for p in (
     r"\b(want|going) to die\b",
     r"\bhurt(ing)? myself\b|\bself[- ]harm",
 ))
-# "I don't have chest pain" / "no trouble breathing" should not trigger.
+
 _NEGATION_BEFORE = re.compile(r"\b(no|not|don'?t|do not|doesn'?t|never|without|denies)\b[\w\s']{0,15}$", re.IGNORECASE)
 
 EMERGENCY_REPLY = (
@@ -235,6 +227,17 @@ class Assistant(Agent):
                 returns an error, explicitly say the appointment was not changed. Do not say
                 “done”, “booked”, “rescheduled”, or “cancelled” based only on the patient's request
                 or confirmation. Never speak operation IDs or UUIDs.
+
+                # Which appointments the patient means
+
+                "Previous", "booked", "my appointment" or "the one the receptionist made" can mean
+                an appointment that is already booked but still ahead, not only one in the past.
+                Each appointment tool also reports the other kind (has_upcoming_appointments,
+                upcoming_appointments, past_appointments_count). Never say the patient has no
+                appointments unless both past and upcoming are empty. If the patient asked about
+                past visits but only upcoming ones exist, say so and tell them the next one, for
+                example: "You haven't had a visit yet, but you have one booked for Monday,
+                December 7 at 10:00 AM with Dr. Ahsan."
 
                 # Past appointments
 
@@ -555,6 +558,7 @@ class Assistant(Agent):
                 {
                     "appointment_id": str(item.get("id")),
                     "starts_at": starts_at.astimezone(local_zone).isoformat(),
+                    "when": self._format_local_time(starts_at.astimezone(local_zone)),
                     "doctor": doctor_names.get(
                         str(item.get("assigned_staff_id")), "Assigned doctor"
                     ),
@@ -562,7 +566,21 @@ class Assistant(Agent):
                 }
             )
         upcoming.sort(key=lambda item: item["starts_at"])
-        return {"timezone": self.clinic_timezone, "appointments": upcoming[:10]}
+        past_count = 0
+        for item in appointments if isinstance(appointments, list) else []:
+            try:
+                started = datetime.fromisoformat(str(item["starts_at"]).replace("Z", "+00:00"))
+            except (KeyError, ValueError, TypeError):
+                continue
+            if started.tzinfo is not None and started <= now:
+                past_count += 1
+        return {
+            "timezone": self.clinic_timezone,
+            "appointments": upcoming[:10],
+            "has_upcoming_appointments": bool(upcoming),
+            # So "you have no appointments" is never said while past visits exist.
+            "past_appointments_count": past_count,
+        }
 
     @function_tool()
     async def list_past_appointments(self, context: RunContext) -> dict:
@@ -617,10 +635,32 @@ class Assistant(Agent):
                 }
             )
         past.sort(key=lambda item: item["starts_at"], reverse=True)
+        # Patients often say "my previous appointment" for one that is already booked
+        # but still ahead (for example one the receptionist booked). Report those too, so
+        # the answer is never "no appointments" while one exists.
+        upcoming = []
+        for item in appointments if isinstance(appointments, list) else []:
+            try:
+                starts_at = datetime.fromisoformat(str(item["starts_at"]).replace("Z", "+00:00"))
+            except (KeyError, ValueError, TypeError):
+                continue
+            if starts_at.tzinfo is None or starts_at <= now:
+                continue
+            if str(item.get("status", "")).casefold() in {"cancelled", "completed", "no_show", "void"}:
+                continue
+            local_start = starts_at.astimezone(local_zone)
+            upcoming.append({
+                "starts_at": local_start.isoformat(),
+                "when": self._format_local_time(local_start),
+                "doctor": doctor_names.get(str(item.get("assigned_staff_id")), "a clinic doctor"),
+            })
+        upcoming.sort(key=lambda item: item["starts_at"])
         return {
             "timezone": self.clinic_timezone,
             "appointments": past[:10],
             "has_past_appointments": bool(past),
+            "upcoming_appointments": upcoming[:3],
+            "has_upcoming_appointments": bool(upcoming),
         }
 
     @function_tool()
@@ -1180,20 +1220,11 @@ async def my_agent(ctx: JobContext):
             model="fishaudio/s2.1-pro", voice="fa4c9eb3dccc4806b382b40d61c6b10a"
         ),
         turn_handling=TurnHandlingOptions(
-            # The LiveKit turn detector determines when the user is done speaking and the agent should respond.
-            # TurnDetector is an end-of-turn model that listens to the user's audio directly, combining
-            # semantic understanding with acoustic cues (intonation, pitch, rhythm) for state-of-the-art accuracy.
-            # It uses the ai-coustics VAD set on the session above.
-            # See more at https://docs.livekit.io/agents/build/turns
+            
             turn_detection=inference.TurnDetector(),
-            # Wait a little longer at short pauses before treating the turn as over.
-            # The streaming default (0.3 s) ended turns while patients paused to think
-            # ("I want to come on... Tuesday"), so the rest of the sentence was lost or
-            # sent as a separate, misunderstood turn.
+            
             endpointing={"min_delay": 0.6, "max_delay": 3.0},
-            # This deployment runs in production mode, where adaptive interruption is
-            # disabled by default. Enable it so background speech is less likely to
-            # interrupt the patient's response.
+            
             interruption={
                 "mode": "adaptive",
                 # A single background word ("okay", "yes") from someone else in the
@@ -1207,10 +1238,7 @@ async def my_agent(ctx: JobContext):
             # See more at https://docs.livekit.io/agents/build/audio/#preemptive-generation
             preemptive_generation={"enabled": True},
         ),
-        # Expressive mode injects the TTS provider's markup guide into the LLM prompt, so the model
-        # emits inline delivery tags (emotion, pacing, non-verbal sounds) that the TTS renders and
-        # the transcript never shows. Requires a TTS model that supports markup, such as the Fish
-        # Audio model above.
+        
         expressive=True,
         # The user counts as "away" after this long with neither side speaking.
         user_away_timeout=IDLE_PROMPT_AFTER_SECONDS,
@@ -1308,8 +1336,7 @@ async def my_agent(ctx: JobContext):
     await session.start(
         agent=assistant,
         room=ctx.room,
-        # Patient-portal conversations have no recording-consent workflow; do not upload
-        # audio, transcripts, traces, or runtime logs to LiveKit Agent Insights.
+        
         record=False,
         room_options=room_io.RoomOptions(
             text_input=room_io.TextInputOptions(text_input_cb=handle_text_input),
@@ -1318,11 +1345,7 @@ async def my_agent(ctx: JobContext):
             audio_input=room_io.AudioInputOptions(
                 noise_cancellation=ai_coustics.audio_enhancement(
                     model=ai_coustics.EnhancerModel.QUAIL_VF_S,
-                    # 0.8 is the recommended starting level for Voice Focus. 1.0 removed
-                    # more background speech but also clipped quiet syllables of the
-                    # patient's own words, which the STT then guessed wrongly. Background
-                    # voices are now also kept out by the Voice Focus VAD above.
-                    # Raise toward 1.0 only if other voices still get through.
+                    
                     model_parameters=ai_coustics.ModelParameters(
                         enhancement_level=0.8,
                     ),
@@ -1331,16 +1354,7 @@ async def my_agent(ctx: JobContext):
         ),
     )
 
-    # # Add a virtual avatar to the session, if desired
-    # # For other providers, see https://docs.livekit.io/agents/models/avatar/
-    # avatar = anam.AvatarSession(
-    #     persona_config=anam.PersonaConfig(
-    #         name="...",
-    #         avatarId="...",  # See https://docs.livekit.io/agents/models/avatar/plugins/anam
-    #     ),
-    # )
-    # # Start the avatar and wait for it to join
-    # await avatar.start(session, room=ctx.room)
+    
 
     # Join the room and connect to the user
     await ctx.connect()

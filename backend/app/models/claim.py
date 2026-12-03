@@ -13,6 +13,9 @@ class Claim(Base):
     payer_name: Mapped[str|None]=mapped_column(String(200))
     payer_claim_id: Mapped[str|None]=mapped_column(String(100),index=True)
     status: Mapped[str]=mapped_column(String(30),default="draft",nullable=False)
+    # self_pay: the patient pays the clinic directly (no payer steps).
+    # insurance: submitted to a payer, whose decision sets the patient's share.
+    billing_type: Mapped[str]=mapped_column(String(20),default="insurance",server_default="insurance",nullable=False)
     diagnosis_codes: Mapped[list]=mapped_column(JSON,nullable=False,default=list)
     procedure_codes: Mapped[list]=mapped_column(JSON,nullable=False,default=list)
     amount: Mapped[float|None]=mapped_column(Numeric(12,2))

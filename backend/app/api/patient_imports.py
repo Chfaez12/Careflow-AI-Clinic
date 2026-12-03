@@ -18,7 +18,7 @@ from app.repositories.patient_imports import PatientImportRepository
 from app.repositories.patients import PatientRepository
 from app.schemas.patient import PatientCreate
 from app.schemas.patient_import import ImportBatchResult, ImportPreview, PatientImportErrorRead, PatientImportJobRead
-from app.services.storage_service import FlociS3StorageService
+from app.services.storage_service import SupabaseStorageService
 from app.services.notification_service import clinic_members, notify_users
 
 
@@ -84,7 +84,7 @@ async def upload_patient_import(
     file: UploadFile = File(...),
     context: AuthContext = Depends(require_clinic_role("clinic_admin")),
 ):
-    # Preserve the original basename in the S3 key while stripping path
+    # Preserve the original basename in the storage key while stripping path
     # components from either Windows or POSIX client paths.
     filename = (file.filename or "patients.csv").replace("\\", "/").rsplit("/", 1)[-1].strip()[:255]
     if not filename:
@@ -98,7 +98,7 @@ async def upload_patient_import(
         raise HTTPException(status_code=413, detail="CSV file exceeds the 20 MB upload limit.")
     job_id = uuid4()
     storage_key = f"{clinic_id}/{job_id}/{filename}"
-    storage = FlociS3StorageService()
+    storage = SupabaseStorageService()
     await storage.upload_import(storage_key, content)
     job = PatientImportJob(
         id=job_id,
@@ -149,7 +149,7 @@ async def preview_patient_import(clinic_id: UUID, job_id: UUID, context: AuthCon
         raise HTTPException(status_code=404, detail="Patient import job not found in this clinic.")
     if job.status in {"importing", "completed"}:
         raise HTTPException(status_code=409, detail="A started or completed import cannot be previewed again.")
-    content = await FlociS3StorageService().download_import(job.storage_key)
+    content = await SupabaseStorageService().download_import(job.storage_key)
     if hashlib.sha256(content).hexdigest() != job.content_sha256:
         raise HTTPException(status_code=409, detail="Stored CSV checksum does not match the uploaded file.")
     headers, rows = _decode_csv(content)
@@ -222,7 +222,7 @@ async def run_patient_import_batch(
         raise HTTPException(status_code=404, detail="Patient import job not found in this clinic.")
     if job.status not in {"previewed", "importing"} or job.total_rows is None:
         raise HTTPException(status_code=409, detail="Preview the CSV successfully before starting its import.")
-    content = await FlociS3StorageService().download_import(job.storage_key)
+    content = await SupabaseStorageService().download_import(job.storage_key)
     if hashlib.sha256(content).hexdigest() != job.content_sha256:
         raise HTTPException(status_code=409, detail="Stored CSV checksum does not match the uploaded file.")
     headers, rows = _decode_csv(content)

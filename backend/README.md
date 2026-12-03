@@ -189,8 +189,9 @@ Patient imports accept UTF-8 CSV columns matching the `patients` fields
 `SUPABASE_IMPORT_BUCKET`; the database stores the storage key, checksum, import
 cursor, and row errors. Preview is a dry run. Each `/run` call commits one batch
 of up to 1,000 rows, so retrying resumes from the saved row cursor. The backend
-creates the bucket on first upload; the Supabase server-side secret key must have
-Storage Admin access.
+expects the private bucket to exist before uploading; configure the Supabase
+server-side secret key with Storage access and create the bucket named by
+`SUPABASE_IMPORT_BUCKET` in the Supabase dashboard.
 
 Receptionist-created appointments also require an `Idempotency-Key` header.
 Patient and receptionist booking requests include `assigned_staff_id`; a patient
@@ -243,3 +244,22 @@ uv run alembic upgrade head
 ```
 
 Interactive API documentation is available at `/docs`.
+
+## Logging
+
+The API configures logging in `app/core/logging.py` (called first in `app/main.py`).
+
+* One access line per request from `careflow.request`, with method, path, status,
+  total time and database time. Requests slower than 3 s are logged as warnings,
+  5xx responses as errors.
+* Every request gets an id (`X-Request-ID`, reused from the client if it sends a
+  safe one). It appears on every log line written during that request and is
+  returned in the `X-Request-ID` response header. Unhandled errors return
+  `{"detail": "...Reference: <id>", "request_id": "<id>"}`, so a user can quote
+  the id and you can find the full traceback in the logs.
+* Settings: `LOG_LEVEL` (default `INFO`), `LOG_FORMAT` (`text` or `json`) and an
+  optional `LOG_FILE` (rotating, 10 MB x 5).
+* In application code use `logger = logging.getLogger(__name__)`.
+* Privacy: never log request bodies, query strings, tokens, passwords, emails or
+  clinical content. Log ids, counts, status codes and timings instead.
+

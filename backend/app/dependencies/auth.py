@@ -12,6 +12,7 @@ from app.models.clinic_membership import ClinicMembership
 from app.models.clinic_subscription import ClinicSubscription
 from app.models.user import UserProfile
 from app.services.auth_service import get_supabase_user
+from app.services.subscription_access import subscription_grants_access
 
 
 bearer_scheme = HTTPBearer(auto_error=False)
@@ -121,6 +122,12 @@ def require_clinic_role(*roles: str, subscription_required: bool = True):
             .one_or_none()
         )
         clinic, subscription = row if row is not None else (None, None)
+        if clinic is not None and clinic.suspended_at is not None and clinic.deleted_at is None:
+            raise HTTPException(
+                status_code=403,
+                detail={"code": "clinic_suspended",
+                        "message": "This clinic's CareFlow workspace is suspended. Please contact the clinic."},
+            )
         if clinic is None or not clinic.is_active:
             raise HTTPException(status_code=404, detail="Clinic not found or inactive.")
 
@@ -134,7 +141,7 @@ def require_clinic_role(*roles: str, subscription_required: bool = True):
         if membership is None or membership.role not in roles:
             raise HTTPException(status_code=403, detail="You do not have access to this clinic action.")
         if subscription_required:
-            if subscription is None or subscription.status not in {"active", "trialing"}:
+            if not subscription_grants_access(subscription):
                 raise HTTPException(
                     status_code=402,
                     detail={

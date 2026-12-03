@@ -6,6 +6,7 @@ import asyncio
 import json
 import logging
 import os
+import re
 import ssl
 from pathlib import Path
 from uuid import UUID
@@ -17,8 +18,7 @@ from livekit.agents import Agent, AgentServer, AgentSession, JobContext, cli, in
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 load_dotenv(PROJECT_ROOT / ".env.local")
 
-# The LiveKit SDK and CLI use LIVEKIT_* internally. Keep the project-specific
-# SCRIBE_LIVEKIT_* names in this app's configuration and map them at runtime.
+
 for scribe_name, livekit_name in (
     ("SCRIBE_LIVEKIT_URL", "LIVEKIT_URL"),
     ("SCRIBE_LIVEKIT_API_KEY", "LIVEKIT_API_KEY"),
@@ -28,7 +28,6 @@ for scribe_name, livekit_name in (
         os.environ[livekit_name] = os.environ[scribe_name]
 
 logger = logging.getLogger("careflow.doctor_scribe")
-# Room close -> LLM draft (up to 40 s) -> save drafts (up to 3 x 30 s) -> complete: 60 s was too short.
 server = AgentServer(shutdown_process_timeout=180)
 STT_MODEL = os.getenv(
     "SCRIBE_STT_MODEL", "assemblyai/assemblyai-stt-3-7-realtime-agent"
@@ -37,8 +36,7 @@ LLM_MODEL = os.getenv("SCRIBE_LLM_MODEL", "google/gemma-4-31b-it")
 AGENT_NAME = os.getenv("SCRIBE_AGENT_NAME", "careflow-doctor-scribe")
 LIVE_TOPIC = "careflow.scribe.transcript"
 DRAFT_TIMEOUT_SECONDS = 40
-# Saving drafts runs several database round trips; a short client timeout made the
-# agent retry while the first request was still saving (duplicate suggestions).
+
 DRAFT_POST_TIMEOUT = aiohttp.ClientTimeout(total=30)
 DRAFT_SYSTEM_PROMPT = (
     "You create clinician-review drafts from a consultation transcript. "
@@ -59,13 +57,19 @@ DRAFT_SYSTEM_PROMPT = (
     "or measurements stated aloud. assessment: only a diagnosis or impression explicitly stated.\n"
     "3. plan: record every explicit treatment decision as stated, for example a medicine that "
     "was given or prescribed and how often to take it, and tests or follow-up that were ordered. "
-    "For each medicine in the plan, add which of dose, route, and frequency were not stated, "
-    "e.g. 'Paracetamol, three times daily (dose and route not stated)'. Do not leave plan null "
-    "when a treatment decision was made.\n"
+    "Write medicines only with the details that were said, e.g. 'Paracetamol, three times "
+    "daily'. Do not add remarks about missing details (such as 'dose not stated'): missing "
+    "details are flagged separately for the doctor. The note becomes part of the patient's "
+    "record. Do not leave plan null when a treatment decision was made.\n"
     "4. A medicine goes in prescriptions only when medication, dose, route, and frequency were "
     "all explicitly stated. If a medicine was clearly given or prescribed but any of dose, route, "
     "or frequency was not stated, put it in incomplete_prescriptions with null for each missing "
-    "detail. A patient asking for medicine is not a prescription.\n"
+    "detail. A patient asking for medicine is not a prescription. List each medicine only "
+    "ONCE across both lists, even if it was mentioned several times: combine every detail "
+    "said about it into that one entry. A brand name and its generic name are the SAME "
+    "medicine (for example Panadol and paracetamol, Brufen and ibuprofen): list it once, "
+    "using the generic name with the brand in brackets, e.g. \"Paracetamol (Panadol)\". "
+    "The plan must also name each medicine only once.\n"
     "5. lab_orders: only tests explicitly ordered; priority routine unless urgent or stat was "
     "said.\n"
     "6. One microphone records the room without speaker labels, so do not name who said "
@@ -91,6 +95,51 @@ def _days(value: object) -> int | None:
     return value if isinstance(value, int) and 1 <= value <= 3650 else None
 
 
+_DOSE_AMOUNT = re.compile(
+    r"\b\d+(?:[.,]\d+)?\s*(?:mg|mcg|µg|ug|g|gm|grams?|ml|l|iu|units?|%|mmol|meq)\b", re.IGNORECASE
+)
+_FORM_WORDS = {
+    "tab", "tabs", "tablet", "tablets", "cap", "caps", "capsule", "capsules", "syrup", "suspension",
+    "solution", "injection", "inj", "drops", "drop", "cream", "ointment", "gel", "inhaler", "spray",
+    "sachet", "sachets", "oral", "po", "iv", "im", "sr", "er", "xr", "mr", "dt", "forte", "plus",
+}
+
+
+# Common brand names -> generic, so "Panadol" and "paracetamol" count as one medicine.
+# Keep entries unambiguous (single-ingredient brands, or combos mapped to the combo).
+BRAND_TO_GENERIC = {
+    "panadol": "paracetamol", "calpol": "paracetamol", "tylenol": "paracetamol", "acetaminophen": "paracetamol",
+    "provas": "paracetamol", "febrol": "paracetamol",
+    "brufen": "ibuprofen", "advil": "ibuprofen", "motrin": "ibuprofen", "nurofen": "ibuprofen",
+    "disprin": "aspirin", "loprin": "aspirin", "ecotrin": "aspirin",
+    "ponstan": "mefenamic acid", "voltaren": "diclofenac", "voltral": "diclofenac", "dicloran": "diclofenac",
+    "augmentin": "amoxicillin clavulanate", "amoxil": "amoxicillin",
+    "flagyl": "metronidazole", "cipro": "ciprofloxacin", "ciproxin": "ciprofloxacin",
+    "zithromax": "azithromycin", "azomax": "azithromycin",
+    "risek": "omeprazole", "losec": "omeprazole", "nexium": "esomeprazole", "nexum": "esomeprazole",
+    "zantac": "ranitidine", "motilium": "domperidone", "gravinate": "dimenhydrinate",
+    "zyrtec": "cetirizine", "rigix": "cetirizine", "claritin": "loratadine", "softin": "loratadine",
+    "ventolin": "salbutamol", "albuterol": "salbutamol",
+    "glucophage": "metformin", "lipitor": "atorvastatin", "norvasc": "amlodipine",
+    "lasix": "furosemide", "imodium": "loperamide", "buscopan": "hyoscine butylbromide",
+}
+
+
+def _name_keys(name: str) -> set[str]:
+    """Comparison keys for a medicine name (same rule as backend services/draft_dedupe.py)."""
+    def normalize(text: str) -> str:
+        text = _DOSE_AMOUNT.sub(" ", text.casefold())
+        text = re.sub(r"[^a-z0-9\s]", " ", text)
+        return " ".join(w for w in text.split() if w not in _FORM_WORDS and not w.isdigit())
+
+    inside = re.findall(r"\(([^)]*)\)", name)
+    outside = re.sub(r"\([^)]*\)", " ", name)
+    keys = {key for key in (normalize(part) for part in [outside, *inside]) if key}
+    # A brand counts as its generic (exact brand name only; same rule as the backend).
+    keys |= {BRAND_TO_GENERIC[key] for key in list(keys) if key in BRAND_TO_GENERIC}
+    return keys
+
+
 def clean_draft_bundle(raw: dict) -> dict:
     """Keep only well-formed items so one bad item cannot make the backend reject the bundle."""
     note = raw.get("note")
@@ -104,14 +153,16 @@ def clean_draft_bundle(raw: dict) -> dict:
 
     prescriptions: list[dict] = []
     incomplete: list[dict] = []
-    seen: set[str] = set()
+    # Merge mentions of the same medicine ("Paracetamol" / "Paracetamol 500 mg" /
+    # "Panadol (paracetamol)"), filling details missing from one mention from another.
+    # The backend applies the same rule again before saving.
+    groups: list[tuple[set[str], dict]] = []
     for item in [*(raw.get("prescriptions") or []), *(raw.get("incomplete_prescriptions") or [])]:
         if not isinstance(item, dict):
             continue
         name = _text(item.get("medication_name"), 200)
-        if not name or name.casefold() in seen:
+        if not name:
             continue
-        seen.add(name.casefold())
         entry = {
             "medication_name": name,
             "dose": _text(item.get("dose"), 100),
@@ -120,6 +171,16 @@ def clean_draft_bundle(raw: dict) -> dict:
             "instructions": _text(item.get("instructions"), 5000),
             "duration_days": _days(item.get("duration_days")),
         }
+        keys = _name_keys(name)
+        group = next((g for g in groups if keys and g[0] & keys), None)
+        if group is None:
+            groups.append((set(keys), entry))
+            continue
+        group[0].update(keys)
+        for field in ("dose", "route", "frequency", "instructions", "duration_days"):
+            if not group[1].get(field) and entry.get(field):
+                group[1][field] = entry[field]
+    for _, entry in groups:
         # Decide completeness here rather than trusting which list the model used.
         if all(entry[key] for key in ("dose", "route", "frequency")):
             prescriptions.append(entry)
@@ -200,8 +261,7 @@ async def entrypoint(ctx: JobContext) -> None:
                     await asyncio.sleep(0.4 * (attempt + 1))
 
     async def publish_live_transcript(text: str, final: bool, number: int, revision: int) -> None:
-        # Every interim and final update for one utterance shares segment_id, so the
-        # frontend replaces the line in place instead of adding a new one per update.
+        
         try:
             await ctx.room.local_participant.send_text(
                 text,

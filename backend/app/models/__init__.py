@@ -30,9 +30,12 @@ from app.models.doctor_availability import DoctorAvailability
 from app.models.patient_import_job import PatientImportJob
 from app.models.patient_import_error import PatientImportError
 from app.models.visit_scribe_session import VisitScribeSession, VisitTranscriptSegment
+from app.models.platform_audit_event import PlatformAuditEvent
+from app.models.platform_announcement import PlatformAnnouncement
 
 __all__ = ["Base", "Clinic", "ClinicSubscription", "StripeWebhookEvent", "StaffMember", "Patient", "AuditEvent", "Appointment",
 "CareTeamAssignment", "Allergy", "Medication", "Message", "Visit", "ClinicalNote",
 "Order", "Claim", "ClaimPayment", "Notification", "AISuggestion", "OutboxEvent", "UserProfile", "ClinicMembership", "PatientVital", "MedicalCondition",
 "ClinicBusinessHour", "ClinicRoom", "DoctorAvailability", "PatientImportJob", "PatientImportError"]
 __all__ += ["VisitScribeSession", "VisitTranscriptSegment"]
+__all__ += ["PlatformAuditEvent", "PlatformAnnouncement"]

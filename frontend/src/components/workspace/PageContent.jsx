@@ -15,6 +15,7 @@ import { PatientCarePage } from '../portal/PatientCarePage';
 import { PortalVoiceAssistant } from '../portal/PortalVoiceAssistant';
 import { VisitTools } from '../visits/VisitPages';
 import { PlatformPage } from '../platform/PlatformPage';
+import { AnnouncementsPage, PlatformAuditLogPage, SystemHealthPage } from '../platform/PlatformTools';
 import { SubscriptionPage } from '../billing/SubscriptionPage';
 import { SubscriptionsPage } from '../platform/SubscriptionsPage';
 import { AccountSettingsPage } from '../account/AccountSettingsPage';
@@ -60,6 +61,9 @@ export function PageContent({role,page,clinicId,session,notify,reload,setModal,q
   if(page==='Voice assistant'&&role==='patient')return <><HeaderIntro eyebrow="PATIENT PORTAL" title="Voice assistant" description="Ask about appointments or get connected with your care team."/><PortalVoiceAssistant clinicId={clinicId} setModal={setModal} notify={notify}/></>;
   if(page==='Health records'||page==='My care')return <PatientCarePage data={data} page={page} clinicId={clinicId} notify={notify} reload={reload}/>;
   if(page==='Visit notes'||page==='Vitals')return <VisitTools role={role} data={data} clinicId={clinicId} notify={notify} reload={reload} detail={routeDetail} setDetail={setRouteDetail}/>;
+  if(role==='super_admin'&&page==='Audit log')return <PlatformAuditLogPage notify={notify}/>;
+  if(role==='super_admin'&&page==='System health')return <SystemHealthPage notify={notify}/>;
+  if(role==='super_admin'&&page==='Announcements')return <AnnouncementsPage notify={notify}/>;
   if(role==='super_admin')return <PlatformPage page={page} data={filtered} setSearch={setSearch} search={search} clinicId={clinicId} notify={notify} reload={reload}/>;
   return <EmptyState title={page} description="This section isn’t available yet."/>;
 }

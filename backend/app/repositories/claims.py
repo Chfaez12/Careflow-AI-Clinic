@@ -46,11 +46,12 @@ class ClaimRepository:
         return query.first()
 
     def summary(self, clinic_id: UUID) -> dict:
-        counts = dict(self.session.query(Claim.status, func.count(Claim.id)).filter_by(
-            clinic_id=clinic_id,
+        # Cancelled (void) claims are left out of every count and total.
+        counts = dict(self.session.query(Claim.status, func.count(Claim.id)).filter(
+            Claim.clinic_id == clinic_id, Claim.status != "void",
         ).group_by(Claim.status).all())
-        total_amount = self.session.query(func.coalesce(func.sum(Claim.amount), 0)).filter_by(
-            clinic_id=clinic_id,
+        total_amount = self.session.query(func.coalesce(func.sum(Claim.amount), 0)).filter(
+            Claim.clinic_id == clinic_id, Claim.status != "void",
         ).scalar()
         paid_by_claim = self.session.query(
             ClaimPayment.claim_id.label("claim_id"),
@@ -60,7 +61,7 @@ class ClaimRepository:
         patient_balance = self.session.query(func.coalesce(func.sum(func.greatest(
             Claim.patient_responsibility - func.coalesce(paid_by_claim.c.amount, 0), 0,
         )), 0)).outerjoin(paid_by_claim, paid_by_claim.c.claim_id == Claim.id).filter(
-            Claim.clinic_id == clinic_id,
+            Claim.clinic_id == clinic_id, Claim.status != "void",
         ).scalar()
         payer_paid = self.session.query(func.coalesce(func.sum(Claim.payer_paid_amount), 0)).filter_by(
             clinic_id=clinic_id,

@@ -25,6 +25,7 @@ export function PlatformPage({ page, data, setSearch, search, notify, reload }) 
   const [detailError, setDetailError] = useState('');
   const [clinicAction, setClinicAction] = useState('');
   const [confirmName, setConfirmName] = useState('');
+  const [actionReason, setActionReason] = useState('');
   const [actionBusy, setActionBusy] = useState(false);
   const [actionError, setActionError] = useState('');
   const isClinics = page === 'Clinics';
@@ -46,6 +47,7 @@ export function PlatformPage({ page, data, setSearch, search, notify, reload }) 
     setDetail(null);
     setClinicAction('');
     setConfirmName('');
+    setActionReason('');
     setDetailError('');
     setActionError('');
   };
@@ -92,12 +94,20 @@ export function PlatformPage({ page, data, setSearch, search, notify, reload }) 
       if (clinicAction === 'delete') {
         await request(path, { method: 'DELETE', body });
         notify('Clinic deleted');
-      } else {
+      } else if (clinicAction === 'restore') {
         await request(`${path}/restore`, { method: 'POST', body });
         notify('Clinic restored');
+      } else if (clinicAction === 'suspend') {
+        const result = await request(`${path}/suspend`, { method: 'POST', body: { ...body, reason: actionReason || null } });
+        const skipped = result.skipped_active_in_other_clinic ? `; ${result.skipped_active_in_other_clinic} kept because they work at another clinic` : '';
+        notify(`Clinic suspended · ${result.accounts_disabled} accounts blocked${skipped}`);
+      } else {
+        const result = await request(`${path}/reactivate`, { method: 'POST', body: { ...body, reason: actionReason || null } });
+        notify(`Clinic reactivated · ${result.accounts_enabled} accounts enabled`);
       }
       setClinicAction('');
       setConfirmName('');
+      setActionReason('');
       setDetail(null);
       reload();
     } catch (error) {
@@ -125,7 +135,7 @@ export function PlatformPage({ page, data, setSearch, search, notify, reload }) 
           <table>
             <thead>
               <tr>
-                {isClinics ? <><th>Clinic</th><th>Slug</th><th>Contact</th><th>Status</th><th /></> : <><th>Person</th><th>Email</th><th>Role</th><th>Status</th><th /> </>}
+                {isClinics ? <><th>Clinic</th><th>Slug</th><th>Contact</th><th>Status</th><th /></> : <><th>Person</th><th>Email</th><th>Role</th><th>Status</th><th /></>}
               </tr>
             </thead>
             <tbody>
@@ -135,7 +145,7 @@ export function PlatformPage({ page, data, setSearch, search, notify, reload }) 
                     <td><div className="patient-cell"><div className={`avatar avatar-${index % 4}`}><Icon name="building" size={17} /></div><strong>{item.name}</strong></div></td>
                     <td className="mono-id">{item.slug}</td>
                     <td>{item.email || '—'}</td>
-                    <td><StatusBadge value={item.deleted_at ? 'Deleted' : item.is_active ? 'Active' : 'Inactive'} /></td>
+                    <td><StatusBadge value={item.deleted_at ? 'Deleted' : item.suspended_at ? 'Suspended' : item.is_active ? 'Active' : 'Inactive'} /></td>
                   </> : <>
                     <td><strong>{item.full_name || 'CareFlow user'}</strong></td>
                     <td>{item.email}</td>
@@ -174,7 +184,8 @@ export function PlatformPage({ page, data, setSearch, search, notify, reload }) 
                   <DetailItem label="Timezone" value={detail.data.timezone} />
                   <DetailItem label="Created" value={dateLabel(detail.data.created_at)} />
                   <DetailItem label="Members" value={detail.data.member_count} />
-                  <div className="platform-detail-item"><span>Status</span><StatusBadge value={detail.data.deleted_at ? 'Deleted' : detail.data.is_active ? 'Active' : 'Inactive'} /></div>
+                  <div className="platform-detail-item"><span>Status</span><StatusBadge value={detail.data.deleted_at ? 'Deleted' : detail.data.suspended_at ? 'Suspended' : detail.data.is_active ? 'Active' : 'Inactive'} /></div>
+                  {detail.data.suspended_at && <DetailItem label="Suspended" value={`${dateLabel(detail.data.suspended_at)}${detail.data.suspension_reason ? ` · ${detail.data.suspension_reason}` : ''}`} />}
                   <div className="platform-detail-item"><span>Subscription</span><StatusBadge value={detail.data.subscription?.status || 'not_subscribed'} /></div>
                   <DetailItem label="Billing interval" value={detail.data.subscription?.plan_interval ? pretty(detail.data.subscription.plan_interval) : '—'} />
                   <DetailItem label="Billing period ends" value={dateLabel(detail.data.subscription?.current_period_end)} />
@@ -187,17 +198,22 @@ export function PlatformPage({ page, data, setSearch, search, notify, reload }) 
                     {!detail.members?.length && <EmptyInline text="No clinic members found." />}
                   </div>
                 </Panel>
+                <ClinicTools clinic={detail.data} notify={notify} onChanged={() => openClinic(detail.data.id)} />
                 <div className="platform-detail-actions">
+                  {!detail.data.deleted_at && (detail.data.suspended_at
+                    ? <button className="button button-primary" onClick={() => { setClinicAction('reactivate'); setActionError(''); }}>Reactivate clinic</button>
+                    : <button className="button button-danger" onClick={() => { setClinicAction('suspend'); setActionError(''); }}>Suspend clinic and accounts</button>)}
                   {detail.data.deleted_at
                     ? <button className="button button-primary" onClick={() => { setClinicAction('restore'); setActionError(''); }}>Restore clinic</button>
                     : <button className="button button-danger" onClick={() => { setClinicAction('delete'); setActionError(''); }}>Delete clinic</button>}
                 </div>
                 {clinicAction && <form className="platform-confirm-form" onSubmit={submitClinicAction}>
-                  <strong>{clinicAction === 'delete' ? 'Confirm clinic deletion' : 'Confirm clinic restoration'}</strong>
-                  <p className="modal-copy">Type <b>{detail.data.name}</b> to confirm. {clinicAction === 'delete' ? 'Staff and patients lose access to this clinic. You can restore it later.' : 'Restores the clinic with its previous status and access.'}</p>
+                  <strong>{CLINIC_ACTION_TEXT[clinicAction].title}</strong>
+                  <p className="modal-copy">Type <b>{detail.data.name}</b> to confirm. {CLINIC_ACTION_TEXT[clinicAction].help}</p>
                   <input aria-label="Confirm clinic name" value={confirmName} onChange={(event) => setConfirmName(event.target.value)} required minLength={2} maxLength={150} />
+                  {['suspend', 'reactivate'].includes(clinicAction) && <input aria-label="Reason" placeholder="Reason (optional, saved in the audit log)" value={actionReason} onChange={(event) => setActionReason(event.target.value)} maxLength={500} />}
                   {actionError && <div className="form-message">{actionError}</div>}
-                  <div className="modal-actions"><Button quiet type="button" disabled={actionBusy} onClick={() => { setClinicAction(''); setConfirmName(''); setActionError(''); }}>Cancel</Button><button className={clinicAction === 'delete' ? 'button button-danger' : 'button button-primary'} disabled={actionBusy || confirmName.trim().toLocaleLowerCase() !== detail.data.name.trim().toLocaleLowerCase()}>{actionBusy ? 'Saving…' : clinicAction === 'delete' ? 'Delete clinic' : 'Restore clinic'}</button></div>
+                  <div className="modal-actions"><Button quiet type="button" disabled={actionBusy} onClick={() => { setClinicAction(''); setConfirmName(''); setActionReason(''); setActionError(''); }}>Cancel</Button><button className={CLINIC_ACTION_TEXT[clinicAction].danger ? 'button button-danger' : 'button button-primary'} disabled={actionBusy || confirmName.trim().toLocaleLowerCase() !== detail.data.name.trim().toLocaleLowerCase()}>{actionBusy ? 'Saving…' : CLINIC_ACTION_TEXT[clinicAction].button}</button></div>
                 </form>}
               </>
             )}
@@ -209,6 +225,9 @@ export function PlatformPage({ page, data, setSearch, search, notify, reload }) 
                   <DetailItem label="Phone" value={detail.data.profile.phone_number} />
                   <DetailItem label="Created" value={dateLabel(detail.data.profile.created_at)} />
                   <DetailItem label="Platform owner" value={detail.data.profile.is_super_admin ? 'Yes' : 'No'} />
+                  <DetailItem label="Two-step verification" value={detail.data.profile.mfa_enabled ? 'On' : 'Off'} />
+                  <DetailItem label="Email confirmed" value={detail.data.profile.email_verified ? 'Yes' : 'Not yet (invitation pending)'} />
+                  {detail.data.profile.suspended_by_clinic_id && <DetailItem label="Disabled by" value="Clinic suspension (reactivate the clinic to restore)" />}
                   <div className="platform-detail-item"><span>Status</span><StatusBadge value={detail.data.profile.deleted_at ? 'Deleted' : detail.data.profile.is_active ? 'Active' : 'Inactive'} /></div>
                 </div>
                 <Panel title="Clinic memberships" subtitle={`${detail.data.memberships?.length || 0} memberships`}>
@@ -216,6 +235,7 @@ export function PlatformPage({ page, data, setSearch, search, notify, reload }) 
                     <tbody>{(detail.data.memberships || []).map((membership) => <tr key={membership.id}><td>{membership.clinic?.name || membership.clinic_id}</td><td>{pretty(membership.role)}</td><td><StatusBadge value={pretty(membership.status)} /></td></tr>)}</tbody>
                   </table>{!detail.data.memberships?.length && <EmptyInline text="This user has no clinic memberships." />}</div>
                 </Panel>
+                <UserActions user={detail.data.profile} notify={notify} onDone={() => openUser(detail.data.profile.id)} />
               </>
             )}
             <div className="modal-actions"><Button quiet disabled={detailBusy || actionBusy} onClick={closeDetail}>Close</Button></div>
@@ -226,6 +246,121 @@ export function PlatformPage({ page, data, setSearch, search, notify, reload }) 
   );
 }
 
+const CLINIC_ACTION_TEXT = {
+  delete: { title: 'Confirm clinic deletion', button: 'Delete clinic', danger: true,
+    help: 'Staff and patients lose access to this clinic. Their accounts are not banned. You can restore it later.' },
+  restore: { title: 'Confirm clinic restoration', button: 'Restore clinic', danger: false,
+    help: 'Restores the clinic with its previous status and access.' },
+  suspend: { title: 'Suspend clinic and all its accounts', button: 'Suspend clinic', danger: true,
+    help: 'Turns the clinic off and blocks sign-in for every account tied to it: owner, staff and patients. People who also belong to another active clinic keep their account but lose access to this clinic. Nothing is deleted.' },
+  reactivate: { title: 'Reactivate clinic', button: 'Reactivate clinic', danger: false,
+    help: 'Turns the clinic back on and re-enables only the accounts this suspension blocked. Accounts disabled for other reasons stay disabled.' },
+};
+
 function DetailItem({ label, value }) {
   return <div className="platform-detail-item"><span>{label}</span><strong>{value ?? '—'}</strong></div>;
+}
+
+
+// ---------------------------------------------------------------------------
+// Account recovery and access. Every action asks for the user's email, so the
+// wrong account is never changed, and is written to the platform audit log.
+// ---------------------------------------------------------------------------
+const USER_ACTIONS = {
+  'mfa-reset': { label: 'Reset two-step verification', path: 'mfa/reset', method: 'POST', danger: false, done: 'Two-step verification reset',
+    help: 'Removes their authenticator. They sign in with their password and set up a new one in Settings.' },
+  'password-reset': { label: 'Send password reset email', path: 'password-reset', method: 'POST', danger: false, done: 'Password reset email sent',
+    help: 'Emails the user a link to choose a new password.' },
+  'resend-invite': { label: 'Resend invitation', path: 'resend-invite', method: 'POST', danger: false, done: 'Invitation sent again',
+    help: 'Sends the invitation email again for a user who has not accepted it yet.' },
+  disable: { label: 'Disable account', path: 'disable', method: 'POST', danger: true, done: 'Account disabled',
+    help: 'Blocks sign-in everywhere immediately. If this user is a clinic admin, their clinic is suspended too and every account tied to it (staff and patients) is blocked, except people who also belong to another active clinic.' },
+  enable: { label: 'Enable account', path: 'enable', method: 'POST', danger: false, done: 'Account enabled',
+    help: 'Lets this user sign in again. If their clinic was suspended because they were disabled, it is reactivated along with the accounts that suspension blocked.' },
+};
+
+function UserActions({ user, notify, onDone }) {
+  const [action, setAction] = useState(''), [email, setEmail] = useState(''), [reason, setReason] = useState('');
+  const [busy, setBusy] = useState(false), [error, setError] = useState('');
+  const available = [
+    user.mfa_enabled && 'mfa-reset',
+    user.email_verified ? 'password-reset' : 'resend-invite',
+    !user.is_super_admin && (user.is_active ? 'disable' : 'enable'),
+  ].filter(Boolean);
+  const chosen = USER_ACTIONS[action];
+  const submit = async event => {
+    event.preventDefault(); if (!chosen) return;
+    setBusy(true); setError('');
+    try {
+      const result = await request(`/auth/platform/users/${user.id}/${chosen.path}`, { method: chosen.method, body: { confirm_email: email, reason: reason || null } });
+      const clinics = result?.clinics_suspended?.length || result?.clinics_reactivated?.length || 0;
+      notify(clinics ? `${chosen.done} · ${clinics} clinic${clinics === 1 ? '' : 's'} ${action === 'disable' ? 'suspended' : 'reactivated'}, ${result.accounts_disabled ?? result.accounts_enabled} other accounts ${action === 'disable' ? 'blocked' : 'enabled'}` : chosen.done); setAction(''); setEmail(''); setReason(''); onDone();
+    } catch (err) { setError(err.message); } finally { setBusy(false); }
+  };
+  return <Panel title="Account actions" subtitle="Recovery and access for this user">
+    <div className="platform-detail-actions">{available.map(key => <button key={key} type="button" className={USER_ACTIONS[key].danger ? 'button button-danger' : 'button button-quiet'} onClick={() => { setAction(key); setError(''); }}>{USER_ACTIONS[key].label}</button>)}</div>
+    {chosen && <form className="platform-confirm-form" onSubmit={submit}>
+      <strong>{chosen.label}</strong>
+      <p className="modal-copy">{chosen.help} Type <b>{user.email}</b> to confirm.</p>
+      <input aria-label="Confirm email" value={email} onChange={e => setEmail(e.target.value)} required />
+      <input aria-label="Reason" placeholder="Reason (optional, saved in the audit log)" value={reason} onChange={e => setReason(e.target.value)} maxLength={500} />
+      {error && <div className="form-message">{error}</div>}
+      <div className="modal-actions"><Button quiet type="button" disabled={busy} onClick={() => { setAction(''); setEmail(''); setReason(''); setError(''); }}>Cancel</Button>
+        <button className={chosen.danger ? 'button button-danger' : 'button button-primary'} disabled={busy || email.trim().toLowerCase() !== String(user.email).toLowerCase()}>{busy ? 'Working…' : chosen.label}</button></div>
+    </form>}
+  </Panel>;
+}
+
+// ---------------------------------------------------------------------------
+// Clinic usage (counts only, never patient data), feature switches and trials.
+// ---------------------------------------------------------------------------
+function ClinicTools({ clinic, notify, onChanged }) {
+  const [usage, setUsage] = useState(null), [features, setFeatures] = useState(clinic.features || {});
+  const [days, setDays] = useState('14'), [trialBusy, setTrialBusy] = useState(false), [featureBusy, setFeatureBusy] = useState('');
+  useEffect(() => {
+    let active = true;
+    request(`/auth/platform/clinics/${clinic.id}/usage`).then(value => { if (active) setUsage(value); }).catch(error => notify(error.message));
+    return () => { active = false; };
+  }, [clinic.id, notify]);
+  const toggle = async (field, value) => {
+    setFeatureBusy(field);
+    try { setFeatures(await request(`/auth/platform/clinics/${clinic.id}/features`, { method: 'PATCH', body: { [field]: value } })); notify(value ? 'Feature turned on' : 'Feature turned off'); }
+    catch (error) { notify(error.message); } finally { setFeatureBusy(''); }
+  };
+  const grantTrial = async () => {
+    setTrialBusy(true);
+    try { const result = await request(`/auth/platform/clinics/${clinic.id}/trial`, { method: 'POST', body: { days: Number(days) } }); notify(`Trial active until ${dateLabel(result.trial_ends_at)}`); onChanged(); }
+    catch (error) { notify(error.message); } finally { setTrialBusy(false); }
+  };
+  const members = usage?.members_by_role || {};
+  const subscription = clinic.subscription || {};
+  const stripeManaged = ['active', 'trialing', 'past_due', 'unpaid'].includes(subscription.status) && !subscription.manual_trial;
+  return <>
+    <Panel title="Usage" subtitle={usage ? `This month, since ${dateLabel(usage.month_start)}` : 'Loading usage…'}>
+      {usage && <div className="platform-detail-grid">
+        <DetailItem label="Patients" value={usage.patients} />
+        <DetailItem label="Staff" value={Object.entries(members).filter(([role]) => role !== 'patient').reduce((sum, [, n]) => sum + n, 0)} />
+        <DetailItem label="Patient portal accounts" value={members.patient || 0} />
+        <DetailItem label="Appointments" value={usage.appointments_this_month} />
+        <DetailItem label="Visits" value={usage.visits_this_month} />
+        <DetailItem label="AI scribe sessions" value={`${usage.scribe_sessions_this_month} (${usage.scribe_minutes_this_month} min)`} />
+        <DetailItem label="Voice assistant sessions" value={usage.voice_sessions_this_month} />
+        <DetailItem label="Last activity" value={usage.last_activity_at ? dateLabel(usage.last_activity_at) : 'None yet'} />
+      </div>}
+    </Panel>
+    <Panel title="Features" subtitle="Turn paid AI features on or off for this clinic">
+      {[['ai_scribe_enabled', 'Doctor AI scribe', 'Live transcription and AI-drafted notes and orders during visits.'],
+        ['voice_assistant_enabled', 'Patient voice assistant', 'Patients can book and manage appointments by voice.']].map(([field, label, help]) =>
+        <label className="consent-check platform-feature-toggle" key={field}>
+          <input type="checkbox" checked={features[field] !== false} disabled={featureBusy === field} onChange={e => toggle(field, e.target.checked)} />
+          <span><strong>{label}</strong><small className="sub-cell">{help}</small></span>
+        </label>)}
+    </Panel>
+    <Panel title="Free trial" subtitle={subscription.manual_trial ? `Trial ends ${dateLabel(subscription.current_period_end)}` : stripeManaged ? 'This clinic is billed through Stripe' : 'Give this clinic access without payment'}>
+      {stripeManaged ? <p className="form-helper">Trials for Stripe subscriptions are managed in Stripe.</p> :
+        <div className="table-actions"><select aria-label="Trial length" value={days} onChange={e => setDays(e.target.value)}>{[7, 14, 30, 60, 90].map(n => <option key={n} value={n}>{n} days</option>)}</select>
+          <Button disabled={trialBusy} onClick={grantTrial}>{trialBusy ? 'Saving…' : subscription.manual_trial ? 'Extend trial' : 'Start trial'}</Button></div>}
+      <p className="form-helper">The trial ends on its own. The clinic admin can subscribe at any time during or after it.</p>
+    </Panel>
+  </>;
 }

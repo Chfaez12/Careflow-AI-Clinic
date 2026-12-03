@@ -15,14 +15,6 @@ class Settings(BaseSettings):
     supabase_import_bucket: str = "careflow-patient-imports"
     super_admin_bootstrap_key: SecretStr | None = None
 
-    floci_s3_endpoint_url: str
-    floci_s3_region: str = "us-east-1"
-    floci_s3_bucket: str = "patients"
-    floci_s3_access_key_id: SecretStr
-    floci_s3_secret_access_key: SecretStr
-    floci_s3_session_token: SecretStr | None = None
-    floci_s3_legacy_supabase_read: bool = True
-
     supabase_jwks_url: str | None = None
 
     livekit_url: str | None = None
@@ -43,6 +35,11 @@ class Settings(BaseSettings):
     stripe_publishable_key: str | None = None
     stripe_price_monthly_id: str | None = None
     stripe_price_yearly_id: str | None = None
+
+    # Logging (see app/core/logging.py)
+    log_level: str = "INFO"
+    log_format: str = "text"  # text | json
+    log_file: str | None = None
 
     frontend_url: str = "http://localhost:3000"
     cors_origins: str = "http://localhost:3000"

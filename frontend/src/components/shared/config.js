@@ -6,5 +6,5 @@ export const navByRole = {
   receptionist: [['Overview','grid'],['Patients','users'],['Appointments','calendar'],['Waiting room','room'],['Messages','message'],['Settings','settings']],
   billing_staff: [['Overview','grid'],['Claims','receipt'],['Messages','message'],['Settings','settings']],
   patient: [['My care','grid'],['Voice assistant','mic'],['Appointments','calendar'],['Messages','message'],['Health records','records'],['Settings','settings']],
-  super_admin: [['Overview','grid'],['Clinics','building'],['Subscriptions','card'],['Users','users'],['Settings','settings']],
+  super_admin: [['Overview','grid'],['Clinics','building'],['Subscriptions','card'],['Users','users'],['Audit log','records'],['System health','pulse'],['Announcements','bell'],['Settings','settings']],
 };

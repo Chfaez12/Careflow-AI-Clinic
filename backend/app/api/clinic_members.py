@@ -43,7 +43,15 @@ def get_my_membership(
     clinic = ClinicRepository(context.db).get(clinic_id)
     if clinic is None or not clinic.is_active:
         raise HTTPException(status_code=404, detail="Clinic not found or inactive.")
-    clinic_summary = {"id": clinic.id, "name": clinic.name}
+    clinic_summary = {
+        "id": clinic.id,
+        "name": clinic.name,
+        # Lets the app hide features the platform owner turned off for this clinic.
+        "features": {
+            "ai_scribe_enabled": clinic.ai_scribe_enabled,
+            "voice_assistant_enabled": clinic.voice_assistant_enabled,
+        },
+    }
     if context.user.is_super_admin:
         return {"clinic_id": clinic_id, "role": "super_admin", "status": "active", "clinic": clinic_summary}
     membership = next(

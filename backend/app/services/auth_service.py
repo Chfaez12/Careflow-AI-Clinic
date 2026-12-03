@@ -1,3 +1,4 @@
+import logging
 import asyncio
 import time
 
@@ -8,6 +9,8 @@ from supabase import create_client
 from supabase.lib.client_options import SyncClientOptions
 
 from app.core.config import settings
+
+logger = logging.getLogger(__name__)
 
 
 _JWKS_TTL_SECONDS = 300
@@ -40,6 +43,7 @@ async def auth_request(
             async with httpx.AsyncClient(timeout=15.0) as own_client:
                 response = await own_client.request(method, url, headers=headers, params=params, json=payload)
     except httpx.RequestError as exc:
+        logger.error("Supabase Auth unreachable (%s %s: %s)", method, path.split("?")[0], type(exc).__name__)
         raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
                             detail="Authentication service is temporarily unavailable.") from exc
 
@@ -54,7 +58,14 @@ async def auth_request(
         message = (data.get("msg") or data.get("message") or data.get("error_description")
                    or data.get("error") or "Authentication request failed.")
         mapped_status = response.status_code
+        if mapped_status == 429 and "email rate limit" in str(message).lower():
+            # Supabase's built-in email sender allows only a few emails per hour. Set up
+            # custom SMTP in Supabase (Authentication > Emails) to raise it.
+            logger.warning("Supabase email rate limit reached (%s %s)", method, path.split("?")[0])
+            message = ("We couldn't send the email right now because too many emails were sent "
+                       "recently. Please try again in a little while.")
         if mapped_status >= 500:
+            logger.error("Supabase Auth error (%s %s -> %s)", method, path.split("?")[0], response.status_code)
             mapped_status = status.HTTP_502_BAD_GATEWAY
             message = "Authentication service returned an error."
         raise HTTPException(status_code=mapped_status, detail=message)
@@ -130,6 +141,7 @@ async def get_supabase_user(access_token: str) -> dict:
                 if not isinstance(keys, list) or not keys:
                     raise ValueError("JWKS response did not contain signing keys")
             except (httpx.HTTPError, ValueError) as exc:
+                logger.error("Could not load Supabase signing keys (%s)", type(exc).__name__)
                 raise HTTPException(
                     status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
                     detail="Authentication signing keys are temporarily unavailable.",
@@ -254,3 +266,47 @@ async def delete_auth_user(user_id: str) -> None:
         await asyncio.to_thread(delete)
     except Exception:
         return
+
+
+# ---------------------------------------------------------------------------
+# Platform-owner account tools (Supabase Auth Admin API, server-side only)
+# ---------------------------------------------------------------------------
+
+def _admin_error(action: str, exc: Exception) -> HTTPException:
+    message = str(getattr(exc, "message", None) or exc).strip()[:300]
+    logger.error("Supabase admin call failed: could not %s (%s)", action, type(exc).__name__)
+    return HTTPException(status_code=502, detail=f"Supabase could not {action}: {message or type(exc).__name__}")
+
+
+async def delete_auth_mfa_factors(user_id: str) -> int:
+    """Remove every MFA factor of a user (lost authenticator). Returns how many were removed."""
+    def run() -> int:
+        admin = _admin_client().auth.admin
+        factors = admin.mfa.list_factors({"user_id": user_id})
+        items = getattr(factors, "factors", factors) or []
+        removed = 0
+        for factor in items:
+            factor_id = getattr(factor, "id", None) or (factor.get("id") if isinstance(factor, dict) else None)
+            if factor_id:
+                admin.mfa.delete_factor({"id": str(factor_id), "user_id": user_id})
+                removed += 1
+        return removed
+
+    try:
+        return await asyncio.to_thread(run)
+    except HTTPException:
+        raise
+    except Exception as exc:
+        raise _admin_error("reset two-step verification", exc) from exc
+
+
+async def set_auth_user_banned(user_id: str, banned: bool) -> None:
+    """Block (or unblock) sign-in and token refresh for a user at Supabase Auth."""
+    def run() -> None:
+        # About 100 years; "none" lifts the ban.
+        _admin_client().auth.admin.update_user_by_id(user_id, {"ban_duration": "876000h" if banned else "none"})
+
+    try:
+        await asyncio.to_thread(run)
+    except Exception as exc:
+        raise _admin_error("update sign-in access", exc) from exc

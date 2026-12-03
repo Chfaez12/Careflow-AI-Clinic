@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import logging
 import math
 import threading
 import time
@@ -7,6 +8,8 @@ from collections import deque
 from dataclasses import dataclass
 
 from fastapi import HTTPException, Request, status
+
+logger = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True)
@@ -80,6 +83,9 @@ def enforce(*checks: tuple[str, Limit]) -> None:
     for key, limit in checks:
         retry_after = max(retry_after, _limiter.hit(key, limit))
     if retry_after:
+        # Log the scope only (e.g. "login"): account keys contain email addresses.
+        scopes = sorted({key.split(":", 1)[0] for key, _ in checks})
+        logger.warning("Rate limit reached (scope=%s, retry_after=%ss)", ",".join(scopes), retry_after)
         minutes = max(1, math.ceil(retry_after / 60))
         raise HTTPException(
             status_code=status.HTTP_429_TOO_MANY_REQUESTS,
