@@ -7,8 +7,9 @@
 # Cloud, so each service reads its usual .env file:
 #   backend/.env, voice-agent/.env.local, doctor-prescription/.env.local
 #
-# On a server (for example EC2 behind Nginx), set the public addresses first:
-#   API_PUBLIC_URL=https://api.example.com docker compose up -d --build
+# On one server with one host name (EC2 + Nginx, see deploy/README.md), the API
+# lives under /backend on the same address as the web app:
+#   API_PUBLIC_URL=https://careflow.duckdns.org/backend API_ROOT_PATH=/backend docker compose up -d --build
 # The ports are bound to 127.0.0.1, so only Nginx on the same machine can reach them.
 
 name: careflow
@@ -17,6 +18,9 @@ services:
   backend:
     build: ./backend
     env_file: ./backend/.env
+    environment:
+      # The public path prefix the API is served under (empty locally), so /docs works.
+      UVICORN_ROOT_PATH: ${API_ROOT_PATH:-}
     ports:
       - "127.0.0.1:8000:8000"
     restart: unless-stopped

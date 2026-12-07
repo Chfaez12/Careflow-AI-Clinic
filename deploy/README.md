@@ -1,4 +1,61 @@
-# Deploying CareFlow: Vercel + EC2
+# Deploying CareFlow
+
+## Without a domain (one EC2 server, free host name) -- start here
+
+Everything runs on one EC2 instance under one free host name from DuckDNS:
+the web app at `https://careflow.duckdns.org/` and the API at
+`https://careflow.duckdns.org/backend/`. One address means the login cookie and
+live connections (messages, emergency alerts, waiting room) work without buying
+a domain. Vercel is not used in this setup.
+
+### 1. EC2 instance
+1. Launch **Ubuntu 24.04**, type **t3.small** (2 GB; the agents' speech models
+   don't fit in t3.micro), 20 GB gp3 disk.
+2. Security group inbound: 22 (your IP only), 80 and 443 (anywhere).
+3. Allocate an **Elastic IP** and attach it.
+
+### 2. Free host name
+1. Sign in at https://www.duckdns.org (Google or GitHub account).
+2. Add a sub domain, e.g. `careflow` -> `careflow.duckdns.org`.
+3. Set its **current ip** to your Elastic IP and click *update ip*.
+
+### 3. Code and settings
+```bash
+ssh -i key.pem ubuntu@careflow.duckdns.org
+git clone https://github.com/<you>/<repo>.git ~/careflow && cd ~/careflow
+```
+Create (from each `.env.example`; never commit them):
+- `backend/.env` with `ENVIRONMENT=production`,
+  `FRONTEND_URL=https://careflow.duckdns.org`,
+  `CORS_ORIGINS=https://careflow.duckdns.org`, a new long `SCRIBE_INGEST_TOKEN`,
+  empty `SUPER_ADMIN_BOOTSTRAP_KEY`, and your Supabase, Stripe and LiveKit values.
+- `voice-agent/.env.local` and `doctor-prescription/.env.local` with the LiveKit
+  and model keys and the same `SCRIBE_INGEST_TOKEN`. (The API address for the
+  agents is set by docker-compose.)
+
+### 4. Start
+```bash
+bash deploy/setup-single-host.sh careflow.duckdns.org you@example.com
+```
+It installs Docker, Nginx and Certbot, gets a free HTTPS certificate, builds the
+four containers and starts them. Migrations run every time the API starts.
+
+### 5. Outside services
+- **Supabase** -> Authentication -> URL Configuration: Site URL and Redirect URL
+  `https://careflow.duckdns.org`.
+- **Stripe** webhook: `https://careflow.duckdns.org/backend/api/v1/subscriptions/webhook`.
+- **LiveKit**: nothing to change.
+
+### 6. Check and update
+```bash
+sudo docker compose ps                  # all running, backend (healthy)
+sudo docker compose logs -f backend     # live API log
+bash deploy/update.sh                   # after you push new code
+```
+
+---
+
+## With your own domain (Vercel + EC2)
 
 | Part | Where |
 |---|---|
@@ -95,13 +152,14 @@ container listens on 127.0.0.1:8000, like the systemd service). Leave out the
 `frontend` service when the web app is on Vercel. Update with
 `git pull && docker compose up -d --build`.
 
-## Updating
+## Updating (systemd setup)
 
 ```bash
-bash ~/careflow/deploy/update.sh
+cd ~/careflow && git pull --ff-only
+sudo systemctl restart careflow-api careflow-voice-agent careflow-scribe-agent
 ```
 
-Vercel redeploys the frontend on every push by itself.
+With Docker, use `bash deploy/update.sh`. Vercel redeploys the frontend on every push by itself.
 
 ## Limits
 
