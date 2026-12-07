@@ -21,6 +21,7 @@ from app.api.clinic_members import router as clinic_members_router
 from app.api.clinic_messages import router as clinic_messages_router
 from app.api.message_realtime import router as message_realtime_router
 from app.api.clinic_setup import router as clinic_setup_router
+from app.api.clinic_reports import router as clinic_reports_router
 from app.api.doctor_portal import router as doctor_portal_router
 from app.api.visit_scribe_ingest import router as visit_scribe_ingest_router
 from app.api.patient_imports import router as patient_imports_router
@@ -55,6 +56,12 @@ async def lifespan(_: FastAPI):
 app = FastAPI(title=settings.app_name, lifespan=lifespan)
 
 
+@app.get("/health", include_in_schema=False)
+def health():
+    """Liveness check for Docker, load balancers and uptime monitors (no database call)."""
+    return {"status": "ok"}
+
+
 @app.exception_handler(Exception)
 async def unhandled_error(_: Request, exc: Exception):
     # Logged (with traceback) by the request middleware. The client gets a reference
@@ -84,6 +91,7 @@ app.include_router(clinic_members_router)
 app.include_router(clinic_messages_router)
 app.include_router(message_realtime_router)
 app.include_router(clinic_setup_router)
+app.include_router(clinic_reports_router)
 app.include_router(patient_imports_router)
 app.include_router(scheduling_router)
 app.include_router(doctor_portal_router)

@@ -3,8 +3,11 @@
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, status
+from pydantic import BaseModel
 
 from app.dependencies.auth import AuthContext, require_clinic_role
+from app.models.staff_member import StaffMember
+from app.repositories.audit_events import AuditEventRepository
 from app.repositories.clinics import ClinicRepository
 from app.repositories.memberships import MembershipRepository
 from app.repositories.staff_members import StaffMemberRepository
@@ -29,10 +32,43 @@ def list_members(
     context: AuthContext = Depends(require_clinic_role("clinic_admin")),
 ):
     rows = MembershipRepository(context.db).list_clinic_members(clinic_id)
+    on_call = {
+        user_id: value for user_id, value in context.db.query(StaffMember.auth_user_id, StaffMember.is_on_call)
+        .filter(StaffMember.clinic_id == clinic_id).all()
+    }
     return [
-        {**membership_data(membership), "user": profile_data(user)}
+        {**membership_data(membership), "user": profile_data(user),
+         "is_on_call": bool(on_call.get(membership.user_id, False))}
         for membership, user in rows
     ]
+
+
+class OnCallUpdate(BaseModel):
+    is_on_call: bool
+
+
+@router.put("/members/{user_id}/on-call")
+def set_member_on_call(
+    clinic_id: UUID,
+    user_id: UUID,
+    body: OnCallUpdate,
+    context: AuthContext = Depends(require_clinic_role("clinic_admin")),
+):
+    """Doctors on call get emergency patient-message alerts (SRS FR-30)."""
+    membership = MembershipRepository(context.db).get_for_user_and_clinic(user_id, clinic_id)
+    if membership is None or membership.status != "active":
+        raise HTTPException(status_code=404, detail="Active clinic member not found.")
+    staff = StaffMemberRepository(context.db).get_for_user(clinic_id, user_id)
+    if staff is None or not staff.is_active or staff.role != "doctor":
+        raise HTTPException(status_code=422, detail="Only active doctors can be put on call.")
+    staff.is_on_call = body.is_on_call
+    AuditEventRepository(context.db).record(
+        clinic_id=clinic_id, actor_user_id=context.user.id,
+        action="clinic.member.on_call_changed", resource_type="staff_member", resource_id=str(staff.id),
+        details={"is_on_call": body.is_on_call, "role": staff.role},
+    )
+    context.db.commit()
+    return {"user_id": str(user_id), "staff_member_id": str(staff.id), "is_on_call": staff.is_on_call}
 
 
 @router.get("/membership")

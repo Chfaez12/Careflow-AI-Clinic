@@ -62,7 +62,22 @@ def list_users(
     users = UserRepository(context.db).list_all(
         search=search, is_active=is_active, limit=limit, offset=offset
     )
-    return [profile_data(user) for user in users]
+    clinics_by_user: dict[UUID, list[dict]] = {}
+    if users:
+        rows = (
+            context.db.query(ClinicMembership, Clinic.name)
+            .join(Clinic, Clinic.id == ClinicMembership.clinic_id)
+            .filter(ClinicMembership.user_id.in_([user.id for user in users]))
+            .all()
+        )
+        for membership, clinic_name in rows:
+            clinics_by_user.setdefault(membership.user_id, []).append({
+                "clinic_id": membership.clinic_id,
+                "clinic_name": clinic_name,
+                "role": membership.role,
+                "status": membership.status,
+            })
+    return [{**profile_data(user), "clinics": clinics_by_user.get(user.id, [])} for user in users]
 
 
 @router.get("/users/{user_id}")

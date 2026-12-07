@@ -154,3 +154,37 @@ def notify_appointment_change(
         target_page="Appointments",
         actor_user_id=actor_user_id,
     )
+
+
+ON_CALL_ROLES = ("doctor",)
+FALLBACK_ALERT_ROLES = ("doctor",)
+
+
+def on_call_recipients(session: Session, clinic_id: UUID) -> tuple[list[UUID], bool]:
+    """Users to alert about an emergency patient message, and whether anyone is on call.
+
+    Only doctors are alerted: the doctors marked on call, or, if no doctor is on
+    call, every active doctor, so an alert is never lost.
+    """
+    rows = (
+        session.query(StaffMember.auth_user_id)
+        .join(ClinicMembership, (ClinicMembership.user_id == StaffMember.auth_user_id)
+              & (ClinicMembership.clinic_id == StaffMember.clinic_id))
+        .join(UserProfile, UserProfile.id == StaffMember.auth_user_id)
+        .filter(
+            StaffMember.clinic_id == clinic_id,
+            StaffMember.is_active.is_(True),
+            StaffMember.is_on_call.is_(True),
+            StaffMember.role.in_(ON_CALL_ROLES),
+            ClinicMembership.status == "active",
+            ClinicMembership.role == StaffMember.role,
+            UserProfile.is_active.is_(True),
+            UserProfile.deleted_at.is_(None),
+        )
+        .all()
+    )
+    on_call = list(dict.fromkeys(row[0] for row in rows))
+    if on_call:
+        return on_call, True
+    return list(dict.fromkeys(clinic_members(session, clinic_id, FALLBACK_ALERT_ROLES))), False
+

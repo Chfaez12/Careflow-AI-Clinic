@@ -1,6 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { markActivity } from '../../lib/idleTimeout';
 import { Room, RoomEvent } from 'livekit-client';
 import { Button, Panel, dateLabel, timeLabel } from '../shared/ui';
 import { request } from '../../lib/api';
@@ -17,6 +18,8 @@ export function VisitScribePanel({ clinicId, visitId, visit, notify, onConsentCh
   const [busy, setBusy] = useState(false);
   const [connected, setConnected] = useState(false);
   const [error, setError] = useState('');
+  // A doctor talking to the patient isn't touching the screen: keep the session alive while recording.
+  useEffect(() => { if (!connected) return undefined; markActivity(); const timer = window.setInterval(markActivity, 30000); return () => window.clearInterval(timer); }, [connected]);
   statusRef.current = status;
 
   const refresh = useCallback(async () => {

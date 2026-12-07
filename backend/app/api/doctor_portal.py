@@ -381,6 +381,7 @@ def start_visit(clinic_id: UUID, visit_id: UUID, context: AuthContext = Depends(
         return {"id": visit.id, "status": visit.status, "started_at": visit.started_at}
     visit.clinician_staff_id = staff.id
     visit.status = "in_progress"
+    visit.consultation_started_at = visit.consultation_started_at or datetime.now(timezone.utc)
     context.db.add(OutboxEvent(
         clinic_id=clinic_id,
         event_type="visit.started",

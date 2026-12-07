@@ -245,6 +245,18 @@ uv run alembic upgrade head
 
 Interactive API documentation is available at `/docs`.
 
+## Tests
+
+```bash
+uv run pytest -q
+```
+
+The tests use fake settings from `tests/conftest.py` and in-memory fakes, so they
+never reach a real database, Supabase or Stripe. They cover tenant and role
+checks, booking rules, the revenue report, AI draft clean-up, subscription
+access and the HTTP error behaviour of protected endpoints. GitHub Actions runs them on every
+push (`.github/workflows/tests.yml`).
+
 ## Logging
 
 The API configures logging in `app/core/logging.py` (called first in `app/main.py`).

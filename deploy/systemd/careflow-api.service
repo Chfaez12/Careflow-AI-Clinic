@@ -1,0 +1,19 @@
+# /etc/systemd/system/careflow-api.service
+[Unit]
+Description=CareFlow API (FastAPI)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=ubuntu
+WorkingDirectory=/home/ubuntu/careflow/backend
+EnvironmentFile=/home/ubuntu/careflow/backend/.env
+# Apply database migrations, then start ONE worker: rate limits, live messages and
+# the no-show sweeper live in this process. --proxy-headers trusts Nginx only.
+ExecStartPre=/home/ubuntu/.local/bin/uv run alembic upgrade head
+ExecStart=/home/ubuntu/.local/bin/uv run uvicorn app.main:app --host 127.0.0.1 --port 8000 --workers 1 --proxy-headers --forwarded-allow-ips 127.0.0.1
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

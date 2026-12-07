@@ -61,6 +61,9 @@ const securityHeaders = [
 /** @type {import('next').NextConfig} */
 const nextConfig = {
   poweredByHeader: false,
+  // The Docker image sets NEXT_OUTPUT=standalone for a small self-contained server.
+  // Vercel builds leave it unset.
+  ...(process.env.NEXT_OUTPUT === 'standalone' ? { output: 'standalone' } : {}),
   async headers() {
     return [{ source: '/:path*', headers: securityHeaders }];
   },

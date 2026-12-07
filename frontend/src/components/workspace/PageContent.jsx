@@ -19,6 +19,7 @@ import { AnnouncementsPage, PlatformAuditLogPage, SystemHealthPage } from '../pl
 import { SubscriptionPage } from '../billing/SubscriptionPage';
 import { SubscriptionsPage } from '../platform/SubscriptionsPage';
 import { AccountSettingsPage } from '../account/AccountSettingsPage';
+import { ReportsPage } from '../reports/ReportsPage';
 
 export function PageContent({role,page,clinicId,session,notify,reload,setModal,query,theme,setTheme,routeDetail=null,setRouteDetail}){
   const [data,setData]=useState(null),[error,setError]=useState(''),[busy,setBusy]=useState(true),[search,setSearch]=useState('');
@@ -26,7 +27,7 @@ export function PageContent({role,page,clinicId,session,notify,reload,setModal,q
     if(role==='super_admin')return page==='Clinics'?'/auth/platform/clinics?limit=51&offset=0':page==='Users'?'/auth/platform/users?limit=51&offset=0':null;
     const base=`/auth/clinics/${clinicId}`;
     if(role==='clinic_admin')return ({Overview:`${base}/setup/onboarding`,Patients:`${base}/patients?limit=50&offset=0`,Appointments:`${base}/setup/appointments?limit=50&offset=0`,Messages:null, 'Team access':`${base}/members`,Imports:`${base}/imports/patients`,'Clinic setup':`${base}/setup/profile`,Subscription:`/api/v1/subscriptions/${clinicId}`})[page]||null;
-    if(role==='doctor')return ({Overview:`${base}/doctor/dashboard`, 'My patients':`${base}/doctor/patients?limit=50&offset=0`,Appointments:`${base}/doctor/appointments?limit=50&offset=0`,Messages:`${base}/messages/inbox`, 'Visit notes':`${base}/doctor/dashboard`})[page]||null;
+    if(role==='doctor')return ({Overview:`${base}/doctor/dashboard`, 'My patients':`${base}/doctor/patients?limit=50&offset=0`,Appointments:`${base}/doctor/appointments?limit=50&offset=0`,Messages:`${base}/messages/inbox?pending_only=false`, 'Visit notes':`${base}/doctor/dashboard`})[page]||null;
     if(role==='nurse')return ({Overview:`${base}/nurse/dashboard`,'My patients':`${base}/patients?limit=50&offset=0`,Appointments:`${base}/nurse/dashboard`,Messages:null,Vitals:`${base}/nurse/dashboard`})[page]||null;
     if(role==='receptionist')return ({Overview:`${base}/reception/dashboard`,Patients:`${base}/patients?limit=50&offset=0`,Appointments:null,'Waiting room':`${base}/reception/waiting-room`,Messages:`${base}/messages/inbox?pending_only=false`})[page]||null;
     if(role==='billing_staff')return ({Overview:`${base}/billing/dashboard`,Claims:`${base}/billing/claims`,Messages:`${base}/messages/internal-recipients`})[page]||null;
@@ -44,6 +45,7 @@ export function PageContent({role,page,clinicId,session,notify,reload,setModal,q
   const filtered=useMemo(()=>{if(['Patients','My patients','Clinics','Users'].includes(page))return data;const q=(search||query).trim().toLowerCase();if(!q)return data;const array=Array.isArray(data)?data:Array.isArray(data?.items)?data.items:null;if(!array)return data;return Array.isArray(data)?array.filter(item=>JSON.stringify(item).toLowerCase().includes(q)):{...data,items:array.filter(item=>JSON.stringify(item).toLowerCase().includes(q))}},[data,search,query,page]);
   if(busy)return <div className="page-loading"><span className="spinner dark"/>Loading your workspace…</div>;
   if(error)return <div className="page-error"><div className="error-symbol">!</div><h2>This page couldn’t load</h2><p>{error}</p><button className="button button-primary" onClick={load}>Try again</button></div>;
+  if(page==='Reports'&&role==='clinic_admin')return <ReportsPage clinicId={clinicId}/>;
   if(page==='Overview'&&role==='billing_staff')return <BillingDashboard data={data} setPage={name=>window.dispatchEvent(new CustomEvent('careflow:navigate',{detail:name}))}/>;
   if(page==='Overview')return <Overview role={role} data={data} session={session} setPage={name=>window.dispatchEvent(new CustomEvent('careflow:navigate',{detail:name}))} setModal={setModal} clinicId={clinicId} notify={notify} reload={reload}/>;
   if(page==='Patients'||page==='My patients')return <PatientPage role={role} data={filtered} search={search} setSearch={setSearch} setModal={setModal} clinicId={clinicId} reload={reload} notify={notify} detail={routeDetail} setDetail={setRouteDetail}/>;

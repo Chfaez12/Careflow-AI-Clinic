@@ -1,0 +1,60 @@
+# CareFlow: run the whole stack with one command.
+#
+#   docker compose up --build
+#
+# Web app http://localhost:3000, API http://localhost:8000 (docs at /docs).
+# The database, auth and file storage stay on Supabase, and audio on LiveKit
+# Cloud, so each service reads its usual .env file:
+#   backend/.env, voice-agent/.env.local, doctor-prescription/.env.local
+#
+# On a server (for example EC2 behind Nginx), set the public addresses first:
+#   API_PUBLIC_URL=https://api.example.com docker compose up -d --build
+# The ports are bound to 127.0.0.1, so only Nginx on the same machine can reach them.
+
+name: careflow
+
+services:
+  backend:
+    build: ./backend
+    env_file: ./backend/.env
+    ports:
+      - "127.0.0.1:8000:8000"
+    restart: unless-stopped
+    # One API container only: rate limits, live connections and the no-show
+    # sweeper are kept in its memory.
+
+  frontend:
+    build:
+      context: ./frontend
+      args:
+        NEXT_PUBLIC_API_URL: ${API_PUBLIC_URL:-http://localhost:8000}
+    ports:
+      - "127.0.0.1:3000:3000"
+    depends_on:
+      - backend
+    restart: unless-stopped
+
+  voice-agent:
+    build: ./voice-agent
+    env_file: ./voice-agent/.env.local
+    environment:
+      # Inside Docker the agents reach the API by its service name.
+      CAREFLOW_API_BASE_URL: http://backend:8000
+      CAREFLOW_API_CA_BUNDLE: ""   # plain HTTP inside Docker; no local certificate
+    depends_on:
+      backend:
+        condition: service_healthy
+    restart: unless-stopped
+
+  scribe-agent:
+    build: ./doctor-prescription
+    env_file: ./doctor-prescription/.env.local
+    environment:
+      CAREFLOW_API_URL: http://backend:8000
+      CAREFLOW_API_CA_BUNDLE: ""
+    depends_on:
+      backend:
+        condition: service_healthy
+    # A visit in progress gets time to send its drafts before the container stops.
+    stop_grace_period: 3m
+    restart: unless-stopped

@@ -1094,3 +1094,67 @@ td small { display: block; color: var(--muted); }
 /* Keep items at their natural height instead of squeezing them to fit. */
 .sidebar > * { flex-shrink: 0; }
 
+/* Platform users grouped by clinic */
+.table-wrap .table-group-row td { background: var(--surface-3); padding-top: 10px; padding-bottom: 10px; }
+.table-wrap .table-group-row td strong { margin-right: 10px; }
+.table-wrap .table-group-row td span { color: var(--muted); font-size: 12px; }
+
+/* Clinic revenue dashboard */
+.revenue-filters { display: flex; flex-wrap: wrap; gap: 12px; margin-bottom: 20px; align-items: flex-end; }
+.revenue-filters .field { min-width: 150px; }
+.revenue-chart { display: flex; align-items: flex-end; gap: 12px; height: 220px; padding: 8px 4px 0; overflow-x: auto; }
+.revenue-month { flex: 1 0 44px; display: flex; flex-direction: column; align-items: center; gap: 8px; height: 100%; }
+.revenue-month small { color: var(--muted); font-size: 12px; }
+.revenue-bars { flex: 1; width: 100%; display: flex; align-items: flex-end; justify-content: center; gap: 4px; }
+.revenue-bar { width: 14px; min-height: 2px; border-radius: 4px 4px 0 0; }
+.revenue-bar.billed, .revenue-legend i.billed { background: var(--surface-3); border: 1px solid var(--muted); }
+.revenue-bar.collected, .revenue-legend i.collected { background: var(--accent, #2f9e75); }
+.revenue-legend { display: flex; gap: 16px; margin-top: 12px; font-size: 13px; color: var(--muted); }
+.revenue-legend span { display: inline-flex; align-items: center; gap: 6px; }
+.revenue-legend i { width: 10px; height: 10px; border-radius: 3px; display: inline-block; }
+
+/* Idle sign-out warning */
+.idle-backdrop { z-index: 1000; }
+.idle-card { max-width: 420px; }
+.idle-card p { margin: 8px 0 18px; color: var(--muted); }
+
+/* Patient import: template, header check, dark-mode upload card */
+.import-template-actions { display: flex; align-items: center; justify-content: center; gap: 14px; margin: 0 0 16px; flex-wrap: wrap; }
+.import-check { margin-top: 14px; text-align: left; display: grid; gap: 4px; }
+:root[data-theme="dark"] .import-drop { background-color: #1e2b28; border-color: #3f5a50; }
+:root[data-theme="dark"] .import-drop h3 { color: #dce8e2; }
+:root[data-theme="dark"] .import-drop p { color: #9fb3aa; }
+
+/* Owner reports: tabs and utilization bars */
+.report-tabs { display: flex; gap: 8px; margin: 0 0 16px; }
+.util-cell { display: flex; align-items: center; gap: 10px; min-width: 150px; }
+.util-track { flex: 1; height: 8px; border-radius: 6px; background: var(--surface-3); overflow: hidden; }
+.util-track span { display: block; height: 100%; border-radius: 6px; background: var(--accent); }
+.util-track span.high { background: #c9874f; }
+.util-track span.low { background: var(--muted); }
+
+/* Emergency patient-message alert (FR-30) */
+.emergency-alert { display: flex; align-items: center; gap: 14px; margin: 14px 42px 0; padding: 14px 16px; border-radius: 12px; background: #fbe9e6; border: 1px solid #e8a79c; color: #7a2a1f; }
+.emergency-alert > div { flex: 1; display: grid; gap: 3px; }
+.emergency-alert strong { font-size: 14px; }
+.emergency-alert span { font-size: 13px; }
+.emergency-dot { width: 12px; height: 12px; border-radius: 50%; background: #d0463a; flex: none; animation: emergency-pulse 1.2s ease-in-out infinite; }
+@keyframes emergency-pulse { 0%, 100% { box-shadow: 0 0 0 0 #d0463a66; } 50% { box-shadow: 0 0 0 8px #d0463a00; } }
+:root[data-theme="dark"] .emergency-alert { background: #3a1f1b; border-color: #7d3a30; color: #ffd9d2; }
+.on-call-toggle { display: inline-flex; align-items: center; gap: 6px; }
+@media (max-width: 680px) { .emergency-alert { margin: 12px 14px 0; flex-wrap: wrap; } }
+
+/* Emergency message dialog */
+.emergency-dialog { width: min(100%, 560px); }
+.emergency-eyebrow { color: #c0453a; }
+.emergency-quote { margin: 0 0 10px; padding: 14px 16px; border-left: 4px solid #d0463a; background: var(--surface-2); border-radius: 8px; font-size: 15px; line-height: 1.6; white-space: pre-wrap; }
+.emergency-contacts { margin: 14px 0 4px; }
+.emergency-contacts a { color: var(--accent-text); text-decoration: underline; }
+.emergency-dialog .form-message { margin: 10px 0; }
+.emergency-dialog .modal-actions { flex-wrap: wrap; }
+.emergency-replies { display: grid; gap: 8px; margin: 10px 0; }
+.emergency-reply { padding: 10px 12px; border-radius: 8px; background: var(--accent-soft); }
+.emergency-reply small { color: var(--muted); }
+.emergency-reply p { margin: 4px 0 0; white-space: pre-wrap; }
+.emergency-reply-form { display: grid; gap: 10px; margin: 10px 0 4px; justify-items: start; }
+.emergency-reply-form .field { width: 100%; }

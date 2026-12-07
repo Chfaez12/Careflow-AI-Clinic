@@ -80,13 +80,12 @@ def get_clinic_onboarding_status(clinic_id: UUID, context: AuthContext = Depends
         "clinic_profile": bool(clinic.name and clinic.phone and clinic.address and clinic.timezone),
         "business_hours": len(hours) == 7,
         "active_doctor": counts["doctors"] > 0,
-        "doctor_availability": counts["availability_rules"] > 0,
         "room_configured": counts["rooms"] > 0,
         "patient_record_imported": counts.get("imported_jobs", 0) > 0,
     }
     _audit(context, clinic_id, "clinic.setup.onboarding_read", "clinic_onboarding")
     context.db.commit()
-    return {"complete": all(checks[key] for key in ("clinic_profile", "business_hours", "active_doctor", "doctor_availability")),
+    return {"complete": all(checks[key] for key in ("clinic_profile", "business_hours", "active_doctor")),
             "checklist": checks, "counts": counts}
 
 

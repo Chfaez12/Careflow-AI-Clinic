@@ -18,5 +18,8 @@ class Visit(Base):
     recording_consent_at: Mapped[datetime|None]=mapped_column(DateTime(timezone=True))
     started_at: Mapped[datetime]=mapped_column(DateTime(timezone=True),server_default=func.now(),nullable=False)
     ended_at: Mapped[datetime|None]=mapped_column(DateTime(timezone=True))
+    # started_at is the check-in time; these two feed the wait-time report.
+    in_room_at: Mapped[datetime|None]=mapped_column(DateTime(timezone=True))
+    consultation_started_at: Mapped[datetime|None]=mapped_column(DateTime(timezone=True))
     patient=relationship("Patient",back_populates="visits")
     clinical_notes=relationship("ClinicalNote",back_populates="visit")

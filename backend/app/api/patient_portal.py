@@ -33,7 +33,7 @@ from app.schemas.patient_portal import (
 )
 from app.schemas.portal_voice_assistant import PortalAssistantRequest, PortalAssistantResponse
 from app.services.scheduling_service import booking_fingerprint, validate_booking
-from app.services.notification_service import notify_appointment_change, notify_users, staff_user
+from app.services.notification_service import notify_appointment_change, notify_users, on_call_recipients, staff_user
 from app.services.message_realtime import message_realtime_hub
 from app.services.portal_voice_assistant import respond_to_patient
 from app.services.note_text import strip_ai_review_text
@@ -642,8 +642,44 @@ async def send_patient_message(
         action="patient.portal.message.sent", resource_type="message",
         resource_id=str(message.id),
     )
+    # SRS FR-30: a possible emergency alerts on-call staff at once, not only the
+    # person the patient wrote to.
+    alert_user_ids: list = []
+    if message.triage_level == "emergency":
+        alert_user_ids, any_on_call = on_call_recipients(context.db, clinic_id)
+        patient_name = f"{patient.first_name} {patient.last_name}"
+        notify_users(
+            context.db, clinic_id=clinic_id, recipient_user_ids=alert_user_ids,
+            actor_user_id=context.user.id, event_type="patient.message.emergency",
+            title=f"Emergency: message from {patient_name}",
+            body="This patient's message mentions possible emergency symptoms. Read it now and contact the patient.",
+            resource_type="message", resource_id=message.id, target_page="Messages",
+        )
+        repository.add(OutboxEvent(
+            clinic_id=clinic_id,
+            event_type="patient.message.emergency_alert",
+            aggregate_type="message",
+            aggregate_id=str(message.id),
+            payload={"message_id": str(message.id), "patient_id": str(patient.id),
+                     "alerted_users": len(alert_user_ids), "on_call_staff": any_on_call},
+        ))
+        _audit_portal_action(
+            repository, clinic_id=clinic_id, patient_id=patient.id, context=context,
+            action="patient.message.emergency_alert_sent", resource_type="message",
+            resource_id=str(message.id),
+        )
+        logger.warning("Emergency patient message %s: alerted %d staff (on call: %s)",
+                       message.id, len(alert_user_ids), any_on_call)
     context.db.commit()
     context.db.refresh(message)
+    if alert_user_ids:
+        await message_realtime_hub.publish(clinic_id, alert_user_ids, {
+            "type": "emergency.alert",
+            "message_id": str(message.id),
+            "patient_id": str(patient.id),
+            "patient_name": f"{patient.first_name} {patient.last_name}",
+            "created_at": message.created_at.isoformat(),
+        })
     await message_realtime_hub.publish(
         clinic_id,
         [recipient_user_id] if recipient_user_id else [],

@@ -15,6 +15,37 @@ import {
 import { request } from '../../lib/api';
 
 const PAGE_SIZE=50;
+const ROLE_ORDER=['clinic_admin','doctor','nurse','receptionist','billing_staff','patient'];
+
+// Users grouped by clinic: platform owners first, then each clinic with its
+// clinic admin on top and the rest of its users by role, then users with no clinic.
+function groupUsersByClinic(users){
+  const owners=[],unassigned=[],clinics=new Map();
+  users.forEach(user=>{
+    if(user.is_super_admin){owners.push({user,role:'platform_owner'});return}
+    const links=user.clinics||[];
+    if(!links.length){unassigned.push({user,role:null});return}
+    links.forEach(link=>{
+      if(!clinics.has(link.clinic_id))clinics.set(link.clinic_id,{key:link.clinic_id,title:link.clinic_name||'Unnamed clinic',rows:[]});
+      clinics.get(link.clinic_id).rows.push({user,role:link.role,membershipStatus:link.status});
+    });
+  });
+  const rank=role=>{const i=ROLE_ORDER.indexOf(role);return i<0?ROLE_ORDER.length:i};
+  const clinicGroups=[...clinics.values()].sort((a,b)=>a.title.localeCompare(b.title));
+  clinicGroups.forEach(group=>group.rows.sort((a,b)=>rank(a.role)-rank(b.role)||(a.user.full_name||'').localeCompare(b.user.full_name||'')));
+  return [
+    ...(owners.length?[{key:'platform',title:'Platform',rows:owners}]:[]),
+    ...clinicGroups,
+    ...(unassigned.length?[{key:'none',title:'No clinic',rows:unassigned}]:[]),
+  ];
+}
+
+function userStatus(user,membershipStatus){
+  if(user.deleted_at)return 'Deleted';
+  if(!user.is_active)return 'Inactive';
+  if(membershipStatus&&membershipStatus!=='active')return pretty(membershipStatus);
+  return 'Active';
+}
 
 export function PlatformPage({ page, data, setSearch, search, notify, reload }) {
   const [items,setItems]=useState(Array.isArray(data)?data.slice(0,PAGE_SIZE):[]);
@@ -138,24 +169,30 @@ export function PlatformPage({ page, data, setSearch, search, notify, reload }) 
                 {isClinics ? <><th>Clinic</th><th>Slug</th><th>Contact</th><th>Status</th><th /></> : <><th>Person</th><th>Email</th><th>Role</th><th>Status</th><th /></>}
               </tr>
             </thead>
-            <tbody>
+            {isClinics ? <tbody>
               {items.map((item, index) => (
                 <tr key={item.id}>
-                  {isClinics ? <>
-                    <td><div className="patient-cell"><div className={`avatar avatar-${index % 4}`}><Icon name="building" size={17} /></div><strong>{item.name}</strong></div></td>
-                    <td className="mono-id">{item.slug}</td>
-                    <td>{item.email || '—'}</td>
-                    <td><StatusBadge value={item.deleted_at ? 'Deleted' : item.suspended_at ? 'Suspended' : item.is_active ? 'Active' : 'Inactive'} /></td>
-                  </> : <>
-                    <td><strong>{item.full_name || 'CareFlow user'}</strong></td>
-                    <td>{item.email}</td>
-                    <td>{item.is_super_admin ? 'Platform owner' : pretty(item.role || 'Clinic member')}</td>
-                    <td><StatusBadge value={item.deleted_at ? 'Deleted' : item.is_active ? 'Active' : 'Inactive'} /></td>
-                  </>}
-                  <td><button className="button button-quiet compact" onClick={() => isClinics ? openClinic(item.id) : openUser(item.id)}>View details</button></td>
+                  <td><div className="patient-cell"><div className={`avatar avatar-${index % 4}`}><Icon name="building" size={17} /></div><strong>{item.name}</strong></div></td>
+                  <td className="mono-id">{item.slug}</td>
+                  <td>{item.email || '—'}</td>
+                  <td><StatusBadge value={item.deleted_at ? 'Deleted' : item.suspended_at ? 'Suspended' : item.is_active ? 'Active' : 'Inactive'} /></td>
+                  <td><button className="button button-quiet compact" onClick={() => openClinic(item.id)}>View details</button></td>
                 </tr>
               ))}
-            </tbody>
+            </tbody> : groupUsersByClinic(items).map(group => (
+              <tbody key={group.key}>
+                <tr className="table-group-row"><td colSpan={5}><strong>{group.title}</strong><span>{group.rows.length} {group.rows.length === 1 ? 'user' : 'users'}</span></td></tr>
+                {group.rows.map(({ user, role, membershipStatus }) => (
+                  <tr key={`${group.key}-${user.id}`}>
+                    <td><strong>{user.full_name || 'CareFlow user'}</strong></td>
+                    <td>{user.email}</td>
+                    <td>{role === 'platform_owner' ? 'Platform owner' : role ? pretty(role) : 'No clinic role'}</td>
+                    <td><StatusBadge value={userStatus(user, membershipStatus)} /></td>
+                    <td><button className="button button-quiet compact" onClick={() => openUser(user.id)}>View details</button></td>
+                  </tr>
+                ))}
+              </tbody>
+            ))}
           </table>
           {!items.length && <EmptyInline text={listBusy?`Loading ${page.toLowerCase()}…`:`No ${page.toLowerCase()} found.`} />}
         </div>

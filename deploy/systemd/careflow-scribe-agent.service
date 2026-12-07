@@ -1,0 +1,18 @@
+# /etc/systemd/system/careflow-scribe-agent.service
+[Unit]
+Description=CareFlow doctor scribe agent (LiveKit)
+After=network-online.target careflow-api.service
+Wants=network-online.target
+
+[Service]
+User=ubuntu
+WorkingDirectory=/home/ubuntu/careflow/doctor-prescription
+EnvironmentFile=/home/ubuntu/careflow/doctor-prescription/.env
+ExecStart=/home/ubuntu/.local/bin/uv run src/agent.py start
+Restart=always
+RestartSec=5
+# Let an in-progress visit finish its draft when the service stops.
+TimeoutStopSec=200
+
+[Install]
+WantedBy=multi-user.target

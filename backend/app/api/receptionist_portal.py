@@ -580,6 +580,7 @@ def move_visit_to_room(
     if visit.status != "arrived":
         raise HTTPException(status_code=409, detail="Only an arrived visit can be moved into a room.")
     visit.status = "in_room"
+    visit.in_room_at = visit.in_room_at or datetime.now(timezone.utc)
     if visit.appointment_id is not None:
         appointment = AppointmentRepository(context.db).get(clinic_id, visit.appointment_id)
         if appointment is not None:

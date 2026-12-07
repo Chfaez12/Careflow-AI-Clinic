@@ -8,6 +8,7 @@ from sqlalchemy.orm import Session
 from app.models.appointment import Appointment
 from app.models.care_team_assignment import CareTeamAssignment
 from app.models.clinic_membership import ClinicMembership
+from app.models.message import Message
 from app.models.patient import Patient
 from app.models.staff_member import StaffMember
 from app.models.user import UserProfile
@@ -123,11 +124,39 @@ class CareTeamRepository:
             ClinicMembership.status == "active",
         ).distinct().all()
 
+    def list_replying_doctors(self, clinic_id: UUID, patient_id: UUID, *, since: datetime) -> list[StaffMember]:
+        """Active doctors who sent this patient a portal message since `since`
+        (for example a doctor who answered their emergency message)."""
+        return self.session.query(StaffMember).join(
+            Message,
+            (Message.sender_staff_id == StaffMember.id)
+            & (Message.clinic_id == clinic_id)
+            & (Message.patient_id == patient_id),
+        ).filter(
+            Message.direction == "outbound",
+            Message.created_at >= since,
+            StaffMember.clinic_id == clinic_id,
+            StaffMember.role == "doctor",
+            StaffMember.is_active.is_(True),
+        ).distinct().all()
+
+    def list_message_patient_ids(self, clinic_id: UUID, staff_member_id: UUID, *, since: datetime) -> list[UUID]:
+        """Patients whose messages were assigned to this staff member since `since`."""
+        return [row[0] for row in self.session.query(Message.patient_id).filter(
+            Message.clinic_id == clinic_id,
+            Message.assigned_staff_id == staff_member_id,
+            Message.patient_id.is_not(None),
+            Message.created_at >= since,
+        ).distinct().all()]
+
     def list_messageable_doctors(self, clinic_id: UUID, patient_id: UUID) -> list[StaffMember]:
-        """Care-team doctors plus doctors with an upcoming or recent (last 30 days) appointment."""
+        """Care-team doctors, doctors with an upcoming or recent (last 30 days)
+        appointment, and doctors who wrote to the patient in the last 30 days."""
         since = datetime.now(timezone.utc) - MESSAGE_AFTER_APPOINTMENT
         doctors = {doctor.id: doctor for doctor in self.list_assigned_doctors(clinic_id, patient_id)}
         for doctor in self.list_appointment_doctors(clinic_id, patient_id, since=since):
+            doctors.setdefault(doctor.id, doctor)
+        for doctor in self.list_replying_doctors(clinic_id, patient_id, since=since):
             doctors.setdefault(doctor.id, doctor)
         return sorted(doctors.values(), key=lambda doctor: doctor.full_name or "")
 

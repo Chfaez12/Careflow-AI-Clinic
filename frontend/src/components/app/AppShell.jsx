@@ -7,9 +7,12 @@ import { clearPageCache } from '../../lib/pageCache';
 import { AuthScreen, RecoveryScreen, PendingScreen } from '../auth/AuthScreens';
 import { Modal } from '../dialogs/Modal';
 import { LogoutConfirmation } from '../dialogs/LogoutConfirmation';
+import { EmergencyMessageDialog } from '../dialogs/EmergencyMessageDialog';
 import { PageContent } from '../workspace/PageContent';
 import { roleNames, navByRole } from '../shared/config.js';
 import { pathForRoute, routeFromPath } from '../../lib/routes.js';
+import { resetIdleClock, useIdleTimeout } from '../../lib/idleTimeout';
+import { connectMessageSocket } from '../../lib/messageSocket';
 import { invalidateSubscriptionCache, readSubscriptionCache, SUBSCRIPTION_CACHE_TTL, writeSubscriptionCache } from '../../lib/subscriptionCache';
 
 async function findWorkspaceResults(role, clinicId, term) {
@@ -52,6 +55,7 @@ function App(){
   // Platform announcements: loaded once per sign-in and refreshed every 5 minutes; dismissing hides one until reload.
   const [announcements,setAnnouncements]=useState([]),[dismissedAnnouncements,setDismissedAnnouncements]=useState([]);
   const [logoutPrompt,setLogoutPrompt]=useState(false),[logoutBusy,setLogoutBusy]=useState(false);
+  const [emergencyAlerts,setEmergencyAlerts]=useState([]),[openEmergency,setOpenEmergency]=useState(null);
   const [notifications,setNotifications]=useState([]),[unreadNotifications,setUnreadNotifications]=useState(0),[notificationsOpen,setNotificationsOpen]=useState(false);
   const [subscriptionState,setSubscriptionState]=useState(null);
   const [theme,setTheme]=useState('dark');
@@ -163,15 +167,41 @@ function App(){
     try{
       const result=await request(`${notificationBase}?limit=30`),items=result.items||[];
       setNotifications(items);setUnreadNotifications(Number(result.unread_count||0));
+      // Fallback for FR-30 alerts if the live connection missed one: unread emergency notifications.
+      const unreadEmergencies=items.filter(item=>item.event_type==='patient.message.emergency'&&!item.read_at);
+      if(unreadEmergencies.length&&role==='doctor')setEmergencyAlerts(current=>{const known=new Set(current.map(alert=>alert.message_id));const added=unreadEmergencies.filter(item=>item.resource_id&&!known.has(item.resource_id)).map(item=>({message_id:item.resource_id,title:item.title,created_at:item.created_at}));return added.length?[...current,...added]:current});
     }
     catch{setNotifications([]);setUnreadNotifications(0)}
-  },[notificationBase]);
+  },[notificationBase,role]);
   useEffect(()=>{
     if(!notificationBase){setNotifications([]);setUnreadNotifications(0);return}
     loadNotifications();
     const timer=window.setInterval(loadNotifications,30000);
     return()=>window.clearInterval(timer);
   },[notificationBase,loadNotifications]);
+  // SRS FR-30: staff get emergency patient-message alerts live, on every page.
+  // Emergency banners are for doctors only.
+  const alertRole=role==='doctor';
+  useEffect(()=>{
+    if(!clinicId||!alertRole||subscriptionLocked)return undefined;
+    return connectMessageSocket(clinicId,event=>{
+      if(event?.type==='emergency.acknowledged'){setEmergencyAlerts(current=>current.map(alert=>alert.message_id===event.message_id?{...alert,handled_by:event.handled_by}:alert));loadNotifications();return}
+      if(event?.type!=='emergency.alert')return;
+      setEmergencyAlerts(current=>current.some(alert=>alert.message_id===event.message_id)?current:[...current,{message_id:event.message_id,title:`Emergency: message from ${event.patient_name||'a patient'}`,created_at:event.created_at}]);
+      loadNotifications();
+      try{const audio=new (window.AudioContext||window.webkitAudioContext)();const tone=audio.createOscillator(),gain=audio.createGain();tone.frequency.value=880;gain.gain.value=0.08;tone.connect(gain).connect(audio.destination);tone.start();tone.stop(audio.currentTime+0.35)}catch{/* sound is optional */}
+    });
+  },[clinicId,alertRole,subscriptionLocked,loadNotifications]);
+  const resolveEmergency=async(alert,open)=>{
+    setEmergencyAlerts(current=>current.filter(item=>item.message_id!==alert.message_id));
+    const related=notifications.filter(item=>item.resource_id===alert.message_id&&!item.read_at);
+    await Promise.allSettled(related.map(item=>request(`${notificationBase}/${item.id}/read`,{method:'PATCH'})));
+    if(related.length)loadNotifications();
+    if(open){setActiveQuery('');setQuery('');openPage('Messages')}
+  };
+  const closeEmergencyDialog=()=>setOpenEmergency(null);
+  const emergencyHandled=result=>{setEmergencyAlerts(current=>current.filter(item=>item.message_id!==result.id));loadNotifications()};
+  const openEmergencyPatient=(targetPage,patientId)=>{setOpenEmergency(null);setActiveQuery('');setQuery('');openPage(targetPage);setRouteDetail(patientId)};
   useEffect(()=>{
     const onMessage=()=>loadNotifications();
     window.addEventListener('careflow:message',onMessage);
@@ -203,8 +233,11 @@ function App(){
     if(!notifications.length)return;
     try{await request(`${notificationBase}/clear-all`,{method:'DELETE'});setNotifications([]);setUnreadNotifications(0);notify('Notifications cleared')}catch(error){notify(error.message)}
   };
-  const setAuth=(data,options={})=>{setSession(data);setAuthMode('login');openPage(options.startSubscription?'Subscription':'Overview');setNotice('');};
+  const setAuth=(data,options={})=>{resetIdleClock();setSession(data);setAuthMode('login');openPage(options.startSubscription?'Subscription':'Overview');setNotice('');};
   const logout=()=>setLogoutPrompt(true);
+  // Staff (not patients) are signed out after 15 minutes without activity.
+  const idleSignOut=useCallback(async()=>{try{await request('/auth/logout',{method:'POST'})}catch{/* the session may already be gone */}clearPageCache();setSession(null);setClinicId('');setModal(null);setLogoutPrompt(false);openPage('Overview');setAuthMode('login');setNotice('You were signed out after 15 minutes without activity. Sign in again to continue.')},[]);
+  const idle=useIdleTimeout({enabled:Boolean(session&&role&&role!=='patient'),onTimeout:idleSignOut});
   const confirmLogout=async()=>{setLogoutBusy(true);try{await request('/auth/logout',{method:'POST'});clearPageCache();setSession(null);setClinicId('');openPage('Overview');setLogoutPrompt(false)}catch(e){notify(`Couldn’t sign you out. Try again. ${e.message}`)}finally{setLogoutBusy(false)}};
   if(recoveryPath)return <RecoveryScreen invite={recoveryPath.endsWith('accept-invite')} onComplete={data=>{window.history.replaceState({},'', '/');setRecoveryPath('');if(data){setAuth(data)}else{setSession(null);setAuthMode('login');setNotice('Password updated. Sign in with your new password.')}}}/>;
   if(loading)return <div className="boot"><div className="brand-mark"><Icon name="pulse" size={22}/></div><span>CareFlow</span><div className="loading-line"/></div>;
@@ -223,11 +256,13 @@ function App(){
     </aside>
     <main className="main-area">
       <header className="topbar"><div className="topbar-left"><button className="mobile-menu icon-button" onClick={()=>setMobileOpen(true)}><span className="hamburger">☰</span></button><div className="breadcrumb">{role==='super_admin'?'Platform':clinic?.name||'CareFlow'} <Icon name="chevron" size={14}/> <strong>{visiblePage}</strong></div></div><div className="topbar-actions"><div className="global-search"><label className="search-box"><Icon name="search" size={17}/><input aria-label="Search workspace" placeholder="Search patients, claims, and pages…" value={query} onFocus={()=>setSearchOpen(true)} onBlur={()=>window.setTimeout(()=>setSearchOpen(false),120)} onChange={e=>{setQuery(e.target.value);if(activeQuery)setActiveQuery('');setSearchOpen(true)}} onKeyDown={e=>{if(e.key==='Escape')setSearchOpen(false);if(e.key==='Enter'&&visibleSearchResults.length)selectSearchResult(visibleSearchResults[0])}}/><kbd>↵</kbd></label>{searchOpen&&query.trim().length>=2&&<div className="global-search-results" role="listbox">{searchBusy&&<div className="global-search-hint">Searching your workspace…</div>}{!searchBusy&&visibleSearchResults.map((result,index)=><button type="button" role="option" key={`${result.page}-${result.label}-${index}`} onMouseDown={event=>event.preventDefault()} onClick={()=>selectSearchResult(result)}><span className="global-search-result-icon"><Icon name={result.detail==='Go to page'?'grid':'search'} size={15}/></span><span><strong>{result.label}</strong><small>{result.detail}</small></span><Icon name="chevron" size={14}/></button>)}{!searchBusy&&!visibleSearchResults.length&&<div className="global-search-hint">No matching patients, claims, or pages.</div>}</div>}</div>{session.memberships?.filter(m=>m.status==='active').length>1&&<select className="clinic-select" value={clinicId} onChange={e=>{setClinicId(e.target.value);openPage('Overview');setQuery('');setActiveQuery('')}}>{session.memberships.filter(m=>m.status==='active').map(m=><option key={m.clinic_id} value={m.clinic_id}>{m.clinic?.name||m.clinic_id.slice(0,8)}</option>)}</select>}<div className="notification-wrap"><button className="icon-button notification" aria-label="Notifications" aria-expanded={notificationsOpen} onClick={()=>setNotificationsOpen(open=>!open)}><Icon name="bell" size={19}/>{unreadNotifications>0&&<span className="notification-count">{unreadNotifications>99?'99+':unreadNotifications}</span>}</button>{notificationsOpen&&<section className="notification-menu" aria-label="Notifications"><div className="notification-menu-head"><div><strong>Notifications</strong><small>{unreadNotifications?`${unreadNotifications} unread`:'You’re all caught up'}</small></div><div className="notification-menu-actions">{unreadNotifications>0&&<button className="notification-action" type="button" title="Mark all as read" aria-label="Mark all notifications as read" onClick={readAllNotifications}><Icon name="check" size={16}/></button>}{notifications.length>0&&<button className="notification-action clear" type="button" title="Clear all notifications" aria-label="Clear all notifications" onClick={clearNotifications}><Icon name="trash" size={16}/></button>}</div></div><div className="notification-list">{notifications.map(item=><button type="button" key={item.id} className={`notification-item ${item.read_at?'read':''}`} onClick={()=>openNotification(item)}><span className="notification-unread-dot"/><span className="notification-copy"><strong>{item.title}</strong><small>{item.body}</small><time>{new Intl.DateTimeFormat(undefined,{dateStyle:'medium',timeStyle:'short'}).format(new Date(item.created_at))}</time></span></button>)}{!notifications.length&&<div className="notification-empty">No notifications yet. Updates about appointments, messages, and records appear here.</div>}</div></section>}</div><button type="button" className="avatar top-avatar" aria-label="View profile" title="View profile" onClick={()=>setModal({type:'profile'})}>{initials(session.profile?.full_name)}</button></div></header>
-      {announcements.filter(item=>!dismissedAnnouncements.includes(item.id)).map(item=><div key={item.id} className={`announcement-banner ${item.level}`} role={item.level==='critical'?'alert':'status'}><span>{item.message}</span><button type="button" className="icon-button" aria-label="Dismiss announcement" onClick={()=>setDismissedAnnouncements(ids=>[...ids,item.id])}><Icon name="close" size={15}/></button></div>)}<div className="page-content">{subscriptionPending?<div className="page-loading"><span className="spinner dark"/>Loading your workspace…</div>:subscriptionLocked&&role!=='clinic_admin'?<div className="subscription-required"><div className="subscription-required-mark">✳</div><span className="eyebrow muted-eyebrow">Subscription required</span><h1>This workspace is unavailable</h1><p>Your clinic’s subscription isn’t active. Ask a clinic administrator to renew it to restore access to patients and scheduling.</p><button className="button button-quiet" onClick={()=>window.location.reload()}>Check again</button></div>:<PageContent key={`${role}-${visiblePage}-${clinicId}-${refresh}`} role={role} page={visiblePage} clinicId={clinicId} session={session} notify={notify} reload={reload} setModal={setModal} query={activeQuery} theme={theme} setTheme={changeTheme} routeDetail={routeDetail} setRouteDetail={setRouteDetail}/>}</div>
+      {emergencyAlerts.map(alert=><div key={alert.message_id} className="emergency-alert" role="alert"><span className="emergency-dot" aria-hidden="true"/><div><strong>{alert.title}</strong><span>{alert.handled_by?`${alert.handled_by} is handling it.`:'Possible emergency symptoms. Read the message and contact the patient now.'}</span></div><button type="button" className="button button-danger" onClick={()=>setOpenEmergency(alert.message_id)}>View message</button><button type="button" className="icon-button" aria-label="Dismiss emergency alert" onClick={()=>resolveEmergency(alert,false)}><Icon name="close" size={15}/></button></div>)}{announcements.filter(item=>!dismissedAnnouncements.includes(item.id)).map(item=><div key={item.id} className={`announcement-banner ${item.level}`} role={item.level==='critical'?'alert':'status'}><span>{item.message}</span><button type="button" className="icon-button" aria-label="Dismiss announcement" onClick={()=>setDismissedAnnouncements(ids=>[...ids,item.id])}><Icon name="close" size={15}/></button></div>)}<div className="page-content">{subscriptionPending?<div className="page-loading"><span className="spinner dark"/>Loading your workspace…</div>:subscriptionLocked&&role!=='clinic_admin'?<div className="subscription-required"><div className="subscription-required-mark">✳</div><span className="eyebrow muted-eyebrow">Subscription required</span><h1>This workspace is unavailable</h1><p>Your clinic’s subscription isn’t active. Ask a clinic administrator to renew it to restore access to patients and scheduling.</p><button className="button button-quiet" onClick={()=>window.location.reload()}>Check again</button></div>:<PageContent key={`${role}-${visiblePage}-${clinicId}-${refresh}`} role={role} page={visiblePage} clinicId={clinicId} session={session} notify={notify} reload={reload} setModal={setModal} query={activeQuery} theme={theme} setTheme={changeTheme} routeDetail={routeDetail} setRouteDetail={setRouteDetail}/>}</div>
     </main>
     {notice&&<div className="toast"><span className="toast-check">✓</span>{notice}</div>}
     {modal&&<Modal modal={modal} onClose={()=>setModal(null)} clinicId={clinicId} role={role} reload={reload} notify={notify} session={session}/>}
     {logoutPrompt&&<LogoutConfirmation onCancel={()=>setLogoutPrompt(false)} onConfirm={confirmLogout} busy={logoutBusy}/>}
+    {openEmergency&&<EmergencyMessageDialog clinicId={clinicId} messageId={openEmergency} role={role} onClose={closeEmergencyDialog} onHandled={emergencyHandled} onOpenPatient={openEmergencyPatient} onOpenMessages={()=>{const alert=emergencyAlerts.find(item=>item.message_id===openEmergency)||{message_id:openEmergency};setOpenEmergency(null);resolveEmergency(alert,true)}}/>}
+    {idle.secondsLeft!=null&&<div className="modal-backdrop idle-backdrop"><section className="modal-card idle-card" role="alertdialog" aria-modal="true" aria-labelledby="idle-title" aria-describedby="idle-text"><h2 id="idle-title">Are you still there?</h2><p id="idle-text" aria-live="polite">For patient privacy, you will be signed out in <strong>{idle.secondsLeft} second{idle.secondsLeft===1?'':'s'}</strong>.</p><div className="table-actions"><button className="button button-primary" autoFocus onClick={idle.stayActive}>Stay signed in</button><button className="button button-quiet" onClick={idleSignOut}>Sign out now</button></div></section></div>}
   </div>
 }
 

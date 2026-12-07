@@ -1,0 +1,16 @@
+# /etc/systemd/system/careflow-voice-agent.service
+[Unit]
+Description=CareFlow patient voice agent (LiveKit)
+After=network-online.target careflow-api.service
+Wants=network-online.target
+
+[Service]
+User=ubuntu
+WorkingDirectory=/home/ubuntu/careflow/voice-agent
+EnvironmentFile=/home/ubuntu/careflow/voice-agent/.env
+ExecStart=/home/ubuntu/.local/bin/uv run src/agent.py start
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target
