@@ -19,10 +19,17 @@ const apiOrigin = apiUrl.origin;
 const apiSocketOrigin = `${apiUrl.protocol === 'https:' ? 'wss:' : 'ws:'}//${apiUrl.host}`;
 const isLocalApi = ['localhost', '127.0.0.1', '[::1]'].includes(apiUrl.hostname);
 
+// Split hosting (e.g. Vercel + Railway): the browser calls /backend/* on this
+// site, which Vercel forwards to BACKEND_ORIGIN, so the login cookie stays
+// first-party. Live feeds connect straight to NEXT_PUBLIC_WS_URL with a ticket.
+const backendOrigin = (process.env.BACKEND_ORIGIN || '').replace(/\/$/, '');
+const directSocketOrigin = process.env.NEXT_PUBLIC_WS_URL ? new URL(process.env.NEXT_PUBLIC_WS_URL).origin.replace(/^http/, 'ws') : null;
+
 const connectSrc = [
   "'self'",
   apiOrigin,
   apiSocketOrigin,
+  ...(directSocketOrigin ? [directSocketOrigin] : []),
   'https://*.livekit.cloud',
   'wss://*.livekit.cloud',
   ...(process.env.CSP_EXTRA_CONNECT_SRC || '').split(/\s+/).filter(Boolean),
@@ -66,6 +73,9 @@ const nextConfig = {
   ...(process.env.NEXT_OUTPUT === 'standalone' ? { output: 'standalone' } : {}),
   async headers() {
     return [{ source: '/:path*', headers: securityHeaders }];
+  },
+  async rewrites() {
+    return backendOrigin ? [{ source: '/backend/:path*', destination: `${backendOrigin}/:path*` }] : [];
   },
 };
 

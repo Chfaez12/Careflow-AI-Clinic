@@ -1,4 +1,5 @@
 import { request } from './api';
+import { liveSocketUrl } from './liveSocket';
 
 export function connectMessageSocket(clinicId, onMessage, onStatus = () => {}) {
   let socket;
@@ -7,13 +8,12 @@ export function connectMessageSocket(clinicId, onMessage, onStatus = () => {}) {
   let retryCount = 0;
   let refreshing = false;
 
-  const api = (process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8000').replace(/\/$/, '');
-  const wsBase = api.replace(/^http:/, 'ws:').replace(/^https:/, 'wss:');
-
-  const connect = () => {
+  const connect = async () => {
     if (stopped) return;
     try {
-      socket = new WebSocket(`${wsBase}/auth/clinics/${clinicId}/messages/live`);
+      const url = await liveSocketUrl(`/auth/clinics/${clinicId}/messages/live`);
+      if (stopped) return;
+      socket = new WebSocket(url);
     } catch {
       scheduleReconnect();
       return;

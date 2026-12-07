@@ -3,6 +3,7 @@
 import { useState, useEffect, useCallback } from 'react';
 import { Button, EmptyInline, Field, HeaderIntro, Icon, Metric, Panel, StatusBadge, dateLabel, initials, pretty, timeLabel } from '../shared/ui';
 import { request } from '../../lib/api';
+import { liveSocketUrl } from '../../lib/liveSocket';
 
 const DEFAULT_CLINIC_HOURS = Array.from({length:7},(_,weekday)=>({weekday,is_closed:weekday>=5,opens_at:'09:00',closes_at:'17:00'}));
 const normalizeClinicHours = items => DEFAULT_CLINIC_HOURS.map(defaults=>{const saved=items.find(item=>item.weekday===defaults.weekday);return saved?{...saved,is_closed:Boolean(saved.is_closed),opens_at:String(saved.opens_at||defaults.opens_at).slice(0,5),closes_at:String(saved.closes_at||defaults.closes_at).slice(0,5)}:defaults});
@@ -85,12 +86,12 @@ export function WaitingRoom({data,clinicId,notify,reload}){
  useEffect(()=>setRows(Array.isArray(data)?data:[]),[data]);
  useEffect(()=>{
    let socket,timer,retryTimer,closed=false;
-   const api=(process.env.NEXT_PUBLIC_API_URL||'http://localhost:8000').replace(/\/$/,'');
-   const wsBase=api.replace(/^http:/,'ws:').replace(/^https:/,'wss:');
-   const connect=()=>{
+   const connect=async()=>{
      if(closed)return;
      try {
-       socket=new WebSocket(`${wsBase}/auth/clinics/${clinicId}/reception/waiting-room/live`);
+       const url=await liveSocketUrl(`/auth/clinics/${clinicId}/reception/waiting-room/live`);
+       if(closed)return;
+       socket=new WebSocket(url);
        socket.onopen=()=>setConnection('live');
        socket.onmessage=event=>{try{const next=JSON.parse(event.data);if(Array.isArray(next))setRows(next)}catch{ /* ignore malformed update */ }};
        socket.onerror=()=>socket.close();

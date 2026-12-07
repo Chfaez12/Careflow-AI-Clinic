@@ -15,6 +15,8 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import secrets
+import threading
 import time
 from collections.abc import Callable
 
@@ -85,3 +87,48 @@ async def _close(websocket: WebSocket, code: int, reason: str) -> None:
         await websocket.close(code=code, reason=reason)
     except RuntimeError:
         pass  # already closed
+
+
+# ---------------------------------------------------------------- one-time tickets
+#
+# When the web app and the API are on different sites (for example Vercel and
+# Railway), the browser won't send the login cookie on a WebSocket to the API.
+# The app then asks for a ticket over its normal (proxied, cookie) connection
+# and opens the socket with ?ticket=... A ticket works once, for 60 seconds, and
+# stands for the session that asked for it. Tickets live in this process, which
+# is fine because the API runs as one worker.
+
+TICKET_TTL_SECONDS = 60
+_MAX_TICKETS = 10_000
+_tickets: dict[str, tuple[str, float]] = {}
+_tickets_lock = threading.Lock()
+
+
+def issue_ticket(access_token: str) -> str:
+    now = time.monotonic()
+    ticket = secrets.token_urlsafe(32)
+    with _tickets_lock:
+        if len(_tickets) >= _MAX_TICKETS:
+            for key in [key for key, (_, expires) in _tickets.items() if expires <= now]:
+                del _tickets[key]
+            if len(_tickets) >= _MAX_TICKETS:
+                _tickets.pop(next(iter(_tickets)))
+        _tickets[ticket] = (access_token, now + TICKET_TTL_SECONDS)
+    return ticket
+
+
+def redeem_ticket(ticket: str | None) -> str | None:
+    """The access token behind a ticket, once; None if unknown, used or expired."""
+    if not ticket or len(ticket) > 100:
+        return None
+    with _tickets_lock:
+        entry = _tickets.pop(ticket, None)
+    if entry is None or entry[1] <= time.monotonic():
+        return None
+    return entry[0]
+
+
+def socket_access_token(websocket: WebSocket, cookie_name: str) -> str | None:
+    """The session token for a WebSocket: its cookie, or else a one-time ticket."""
+    return websocket.cookies.get(cookie_name) or redeem_ticket(websocket.query_params.get("ticket"))
+

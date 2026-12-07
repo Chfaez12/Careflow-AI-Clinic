@@ -31,7 +31,7 @@ from app.schemas.receptionist_portal import (
 )
 from app.services.scheduling_service import booking_fingerprint, validate_booking
 from app.services.auth_service import get_supabase_user
-from app.services.live_access import mfa_satisfied, origin_allowed, watch_session
+from app.services.live_access import mfa_satisfied, origin_allowed, socket_access_token, watch_session
 from app.services.notification_service import notify_appointment_change
 
 
@@ -501,7 +501,7 @@ async def live_waiting_room(websocket: WebSocket, clinic_id: UUID):
     if not origin_allowed(websocket):
         await websocket.close(code=4403, reason="Origin is not allowed.")
         return
-    token = websocket.cookies.get(ACCESS_COOKIE)
+    token = socket_access_token(websocket, ACCESS_COOKIE)
     if not token:
         await websocket.close(code=4401, reason="Authentication required.")
         return

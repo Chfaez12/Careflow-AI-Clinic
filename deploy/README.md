@@ -1,5 +1,7 @@
 # Deploying CareFlow
 
+> **Vercel + Railway (no domain):** see [RAILWAY.md](RAILWAY.md).
+
 ## Without a domain (one EC2 server, free host name) -- start here
 
 Everything runs on one EC2 instance under one free host name from DuckDNS:

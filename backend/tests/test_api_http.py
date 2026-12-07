@@ -47,3 +47,12 @@ def test_on_call_change_needs_a_session(client):
 def test_responses_carry_a_request_id(client):
     response = client.get(f"/auth/clinics/{CLINIC}/reports/revenue")
     assert response.headers.get("X-Request-ID")
+
+
+def test_live_ticket_needs_a_session(client):
+    assert client.post("/auth/live-ticket").status_code == 401
+
+
+def test_health_needs_nothing(client):
+    response = client.get("/health")
+    assert response.status_code == 200 and response.json() == {"status": "ok"}

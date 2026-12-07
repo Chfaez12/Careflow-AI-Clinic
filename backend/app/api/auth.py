@@ -43,6 +43,7 @@ from app.services.account_service import (
     verified_at,
 )
 from app.services import rate_limit
+from app.services.live_access import TICKET_TTL_SECONDS, issue_ticket
 from app.services.auth_service import auth_request, delete_auth_user, verify_totp_code
 
 
@@ -467,6 +468,16 @@ async def refresh_session(
     memberships = MembershipRepository(db).list_for_user(profile.id)
     _set_session_cookies(response, data)
     return session_result(data, profile, memberships)
+
+
+@router.post("/live-ticket")
+def create_live_ticket(context: AuthContext = Depends(get_current_context)):
+    """A one-time, 60-second ticket for opening a live (WebSocket) feed.
+
+    Used when the web app and API are on different sites, where the browser
+    won't send the login cookie on the WebSocket itself.
+    """
+    return {"ticket": issue_ticket(context.access_token), "expires_in": TICKET_TTL_SECONDS}
 
 
 @router.post("/logout", status_code=status.HTTP_204_NO_CONTENT)
