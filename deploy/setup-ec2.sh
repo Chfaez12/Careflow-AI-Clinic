@@ -37,4 +37,4 @@ sudo cp "$APP_DIR"/deploy/systemd/careflow-*.service /etc/systemd/system/
 sudo systemctl daemon-reload
 sudo systemctl enable --now careflow-api careflow-voice-agent careflow-scribe-agent
 
-echo "Done. Check: curl -I https://$DOMAIN/docs   and   sudo systemctl status careflow-api"
+echo "Done. Check: curl -I https://$DOMAIN/health   and   sudo systemctl status careflow-api"

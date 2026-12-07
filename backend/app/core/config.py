@@ -41,6 +41,10 @@ class Settings(BaseSettings):
     log_format: str = "text"  # text | json
     log_file: str | None = None
 
+    # API docs (/docs, /redoc, /openapi.json). Unset: on in development and tests,
+    # off everywhere else. Set API_DOCS_ENABLED=true to force them on.
+    api_docs_enabled: bool | None = None
+
     frontend_url: str = "http://localhost:3000"
     cors_origins: str = "http://localhost:3000"
 

@@ -53,7 +53,19 @@ async def lifespan(_: FastAPI):
             await outcome_task
 
 
-app = FastAPI(title=settings.app_name, lifespan=lifespan)
+_docs_enabled = (
+    settings.api_docs_enabled
+    if settings.api_docs_enabled is not None
+    else settings.environment.lower() in {"development", "local", "test"}
+)
+app = FastAPI(
+    title=settings.app_name,
+    lifespan=lifespan,
+    # Hidden in production so the full endpoint list isn't public.
+    docs_url="/docs" if _docs_enabled else None,
+    redoc_url="/redoc" if _docs_enabled else None,
+    openapi_url="/openapi.json" if _docs_enabled else None,
+)
 
 
 @app.get("/health", include_in_schema=False)

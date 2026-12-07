@@ -129,7 +129,7 @@ Migrations run automatically each time the API starts.
 ```bash
 sudo systemctl status careflow-api careflow-voice-agent careflow-scribe-agent
 journalctl -u careflow-api -f        # live API log
-curl -I https://api.example.com/docs
+curl https://api.example.com/health
 ```
 
 Then in the browser: sign in, book an appointment, send a patient message

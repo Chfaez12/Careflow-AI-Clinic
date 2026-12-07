@@ -31,5 +31,5 @@ echo "API_ROOT_PATH=/backend" >> .env
 sudo docker compose up -d --build
 
 echo
-echo "Done. Open https://$HOST  (API docs: https://$HOST/backend/docs)"
+echo "Done. Open https://$HOST  (health check: https://$HOST/backend/health)"
 echo "Status: sudo docker compose ps     Logs: sudo docker compose logs -f backend"
