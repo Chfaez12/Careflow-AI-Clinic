@@ -245,6 +245,5 @@ Do not put real patient data into the service until the deployment, security, pr
 
 ## Author
 
-Built by **[Your Name]** as a portfolio project during an internship at Meissasoft.
+Built by ChFaeez
 
-<!-- Add your LinkedIn / email here -->
