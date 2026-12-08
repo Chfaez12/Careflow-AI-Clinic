@@ -75,6 +75,16 @@ lk agent create --ignore-empty-secrets \
 
 Later code changes: `lk agent deploy` in each folder. Leave `CAREFLOW_API_CA_BUNDLE` empty.
 
+Things that will stop the agents:
+
+- **Railway `LIVEKIT_AGENT_DEPLOYMENT` / `SCRIBE_LIVEKIT_AGENT_DEPLOYMENT`**: delete them (or set
+  `production`). Local values like `careflow-dev` make the backend ask for an agent that doesn't exist.
+- **EU region + inference region restriction**: agents in `eu-central` turn on LiveKit's
+  *Inference region restriction* by default, and the Fish Audio voice and Gemma LLM aren't served
+  from the EU (`REGION_RESTRICTED` in `lk agent logs`). In each LiveKit project: Project ->
+  Settings -> Data and privacy -> Inference region restriction: **Disabled**.
+- **Railway `LIVEKIT_URL` / keys** must belong to the same project the agent is deployed in.
+
 ## 4. Outside services
 
 - **Supabase** -> Authentication -> URL Configuration: Site URL and Redirect URL

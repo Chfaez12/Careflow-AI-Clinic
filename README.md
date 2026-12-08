@@ -1,73 +1,74 @@
 # CareFlow AI
 
-**An AI-assisted clinic management platform:** scheduling, visits and clinical notes, an AI scribe that drafts notes and prescriptions from the consultation, a patient voice assistant that books appointments by voice, billing, and a multi-clinic SaaS admin.
+**An AI-assisted clinic management platform:** scheduling, visits and clinical notes, an AI scribe that drafts notes and prescriptions from the consultation, a patient voice assistant that books appointments by voice, emergency message alerts, owner reports, billing, and a multi-clinic SaaS admin.
 
-> Portfolio project. All clinics, patients and data shown in screenshots and demos are fictional.
+**Live demo:** https://careflow-ai-clinic.vercel.app
 
-<!-- Replace with your demo video link -->
+> Portfolio project. All clinics, patients and data are fictional. The demo runs on free hosting tiers, so the first request or voice session after a quiet period can take a few extra seconds.
+
+<!-- Add a demo video link and demo logins (e.g. a demo patient and doctor) here -->
 **Demo video:** _coming soon_
 
-![CareFlow AI doctor workspace](docs/screenshots/doctor-visit.png)
+<!-- ![CareFlow AI doctor workspace](docs/screenshots/doctor-visit.png) -->
 
 ---
 
 ## Highlights
 
-- **AI visit scribe:** with the patient's recorded consent, the doctor's microphone is transcribed live during the visit. When the recording stops, an LLM drafts a SOAP note, prescriptions and lab orders. Nothing is saved without the doctor's review and signature, and missing prescription details (dose, route, frequency) are flagged instead of guessed.
-- **Patient voice assistant:** patients talk to the clinic by voice or text. They can find free slots, book, reschedule and cancel (always with an explicit confirmation step), ask about past and upcoming appointments, hear their recorded allergies and medicines, and get clinic hours and contact details. A fixed emergency check runs before every AI reply.
+- **AI visit scribe:** with the patient's recorded consent, the doctor's microphone is transcribed live during the visit. When the recording stops, an LLM drafts a SOAP note, prescriptions and lab orders. Duplicate medicines (including brand and generic names, e.g. Panadol and paracetamol) are merged. Nothing is saved without the doctor's review and signature.
+- **Patient voice assistant:** patients talk to the clinic by voice or text. They can find free slots, book, reschedule and cancel (always with an explicit confirmation step), ask about past and upcoming appointments, and get clinic hours and contact details. A fixed emergency check runs before every AI reply.
+- **Emergency message alerts:** a patient message that mentions emergency symptoms (chest pain, can't breathe, seizure…) instantly alerts the on-call doctors with a banner and sound, wherever they are in the app. An alerted doctor can read the message, see the patient's phone and emergency contact, reply to the patient directly and mark "I'm handling it", which tells the other doctors.
+- **Owner reports:** waiting times (from appointment time to consultation start), no-show and cancellation rates, doctor utilization (booked vs available hours, by weekday and doctor), and revenue (billed, collected, outstanding, rejected claims), filterable by period and doctor.
 - **Six role-based portals:** clinic admin, doctor, nurse, receptionist, billing staff and patient, each limited to their own clinic. Doctors and nurses only see patients on their care team.
-- **Multi-tenant SaaS:**
-  - Stripe subscriptions per clinic.
-  - A platform-owner console with clinic usage and AI usage, per-clinic feature switches and free trials.
-  - Account recovery, and suspending a clinic together with all its accounts.
-  - A platform audit log, a system health page and announcements.
-- **Healthcare-grade basics:**
-  - Two-step verification (TOTP).
-  - Audit logging of every patient-record access.
-  - Rate limiting and strict security headers.
-  - Request logging with error reference IDs that never contains patient data.
+- **Multi-tenant SaaS:** Stripe subscriptions per clinic; a platform-owner console with clinic and AI usage, per-clinic feature switches and free trials; account recovery; suspending a clinic together with all its accounts; a platform audit log, system health page and announcements.
+- **Healthcare-grade basics:** two-step verification (TOTP), staff sign-out after 15 minutes idle, audit logging of every patient-record access, rate limiting, strict security headers, and request logs with error reference IDs that never contain patient data.
 
 ## Features by role
 
 | Role | What they can do |
 |---|---|
-| **Clinic admin** | Register the clinic, set up hours and rooms, invite staff and patients, import patients from CSV, manage the subscription, read the clinic audit log |
-| **Receptionist** | Book, reschedule and cancel appointments, check patients in (including late arrivals), manage the live waiting room, assign care teams |
-| **Doctor** | Set availability, see the day's schedule and pre-visit summaries, run visits with the AI scribe, write, sign and amend notes, create and sign prescriptions and lab orders (with allergy and medication record checks) |
+| **Clinic admin** | Register the clinic, set up hours and rooms, invite staff and patients, put doctors on call, import patients from CSV (template and column check included), view operations and revenue reports, manage the subscription, read the clinic audit log |
+| **Receptionist** | Book, reschedule and cancel appointments, check patients in (including late arrivals), manage the live waiting room, assign care teams, answer patient messages |
+| **Doctor** | Set availability, see the day's schedule and pre-visit summaries, run visits with the AI scribe, write, sign and amend notes, create and sign prescriptions and lab orders (with allergy and medication record checks), receive and answer emergency patient messages |
 | **Nurse** | Record vitals for active visits, see assigned patients |
 | **Billing staff** | Bill visits as **self-pay** (straight to payment) or **insurance** (submit, then record the payer's decision), record patient payments (cash, card, bank transfer, mobile wallet) |
 | **Patient** | Book with any doctor, view appointments and health records (allergies, medicines, signed notes and orders), message the care team, use the voice assistant |
-| **Platform owner** | Manage all clinics, users and subscriptions; reset two-step verification; disable accounts or suspend clinics; grant trials; turn AI features on or off per clinic; view usage, the audit log and system health; publish announcements |
+| **Platform owner** | Manage all clinics, users (grouped by clinic) and subscriptions; reset two-step verification; disable accounts or suspend clinics; grant trials; turn AI features on or off per clinic; view usage, the audit log and system health; publish announcements |
 
 ## Architecture
 
 ```mermaid
 flowchart LR
-    subgraph Browser
-        FE["Next.js frontend<br/>(6 role portals)"]
+    subgraph Vercel
+        FE["Next.js web app<br/>(6 role portals)"]
     end
-    subgraph Backend
-        API["FastAPI API<br/>auth · scheduling · visits · billing · platform admin"]
-        DB[("PostgreSQL<br/>(Supabase)")]
-        S3[("S3-compatible storage<br/>patient CSV imports")]
+    subgraph Railway
+        API["FastAPI API<br/>auth · scheduling · visits · messages · billing · reports"]
+    end
+    subgraph Supabase
+        DB[("PostgreSQL")]
+        AUTH["Auth (login, MFA)"]
+        S3[("Storage<br/>CSV imports")]
     end
     subgraph LiveKit Cloud
         VA["Patient voice agent<br/>STT · LLM · TTS"]
         SC["Doctor scribe agent<br/>STT · LLM drafts"]
     end
-    AUTH["Supabase Auth<br/>(login, MFA)"]
-    STRIPE["Stripe<br/>(subscriptions)"]
+    STRIPE["Stripe"]
 
-    FE -- "HTTPS + HttpOnly cookies" --> API
+    FE -- "/backend/* (same-site, HttpOnly cookie)" --> API
+    FE -. "live feeds: WebSocket + one-time ticket" .-> API
     FE -- "WebRTC audio" --> VA
     FE -- "WebRTC audio" --> SC
     API --> DB
-    API --> S3
     API --> AUTH
+    API --> S3
     API <-- "webhooks" --> STRIPE
     VA -- "patient-scoped API calls" --> API
-    SC -- "transcripts and drafts<br/>(service token)" --> API
+    SC -- "transcripts and drafts (service token)" --> API
 ```
+
+The browser only talks to the Vercel address: Vercel forwards `/backend/*` to the API, so the login cookie stays first-party without a custom domain. Live feeds (messages, emergency alerts, waiting room) connect straight to the API with a one-time, 60-second ticket.
 
 **Main flow:** booking → check-in → waiting room → visit (vitals, AI scribe, notes, orders) → signed note → bill (self-pay or insurance) → payment.
 
@@ -80,8 +81,9 @@ flowchart LR
 | Database and auth | PostgreSQL on Supabase, Supabase Auth (JWT, TOTP MFA) |
 | Payments | Stripe Checkout, Customer Portal and webhooks |
 | Voice and AI | LiveKit Agents: AssemblyAI speech-to-text, Gemma LLM (via LiveKit Inference), Fish Audio text-to-speech, ai-coustics noise cancellation |
-| Storage | S3-compatible bucket for CSV imports |
-| Tooling | uv, npm, Ruff, mkcert (local HTTPS) |
+| Storage | Supabase Storage (CSV imports) |
+| Hosting | Vercel (web app), Railway (API), LiveKit Cloud (agents), Docker images for every service |
+| Quality | pytest, GitHub Actions CI, Ruff, uv, npm |
 
 ## Project structure
 
@@ -98,11 +100,14 @@ Careflow AI/
 │   │   ├── schemas/       Request and response models
 │   │   └── services/      Business logic (scheduling, rate limits, AI draft clean-up…)
 │   ├── migrations/        Alembic migrations
+│   ├── tests/             pytest suite (runs in CI)
 │   └── scripts/           Operator scripts
 ├── frontend/              Next.js app (src/app, src/components, src/lib)
 ├── voice-agent/           Patient voice assistant (LiveKit agent)
 ├── doctor-prescription/   Doctor visit scribe (LiveKit agent)
-├── docs/                  Database schema, local HTTPS guide
+├── deploy/                Deployment guides (Vercel + Railway, EC2), Nginx and systemd files
+├── docs/                  Database schema, local HTTPS guide, sample patients CSV
+├── docker-compose.yml     Runs the frontend, API and both agents with one command
 └── scripts/               Local HTTPS certificate setup
 ```
 
@@ -185,132 +190,58 @@ In **Authentication → URL Configuration**:
 
 For more than a few test emails per hour, configure your own SMTP provider under **Authentication → Emails**.
 
+### Tests
+
+```powershell
+cd backend
+uv run pytest -q
+```
+
+The suite needs no database or external services. It covers tenant and role checks, booking rules, the revenue and operations reports, AI draft clean-up, subscription access, live-feed tickets and protected endpoints. GitHub Actions runs it, plus a frontend build, on every push.
+
+### Docker
+
+```powershell
+docker compose up --build
+```
+
+Runs the web app (http://localhost:3000), the API (http://localhost:8000) and both agents, using the same `.env` files as above.
+
 ## Security and privacy
 
 - **Tenant isolation:** every query is scoped to the clinic, role checks run on every endpoint, and doctors and nurses are limited to their care team.
-- **Sessions:** HttpOnly, Secure, SameSite cookies, and JWTs verified against Supabase's signing keys.
+- **Sessions:** HttpOnly, Secure, SameSite cookies; JWTs verified against Supabase's signing keys; staff are signed out after 15 minutes without activity (across all tabs).
 - **Two-step verification (TOTP):** enforced on every request and live connection for enrolled users.
+- **Live feeds:** WebSockets check the origin, two-step verification and access on connect and every 30 seconds; cross-site connections use single-use 60-second tickets.
 - **Abuse protection:** rate limiting on login, signup, password reset and authenticator codes.
-- **Audit trails:**
-  - A clinic audit log of patient-record access, exportable as CSV or PDF.
-  - A separate platform audit log of everything platform owners do.
+- **Audit trails:** a clinic audit log of patient-record access (exportable as CSV or PDF), including emergency-message views and replies, and a separate platform audit log of everything platform owners do.
 - **Database lockdown:** row-level security with no policies on every table, so the Supabase Data API exposes nothing; only the backend reads the data.
-- **AI safety:**
-  - Recording needs the patient's consent.
-  - AI drafts are always reviewed and signed by a clinician.
-  - A fixed emergency and self-harm check runs before the voice assistant's AI replies.
-- **Logs** contain IDs, status codes and timings only: no bodies, query strings, tokens or patient data.
+- **AI safety:** recording needs the patient's consent; AI drafts are always reviewed and signed by a clinician; a fixed emergency and self-harm check runs before the voice assistant's AI replies.
+- **Production hardening:** API docs are hidden outside development; logs contain IDs, status codes and timings only, never bodies, tokens or patient data.
 
-## Production deployment
+## Deployment
 
-Ready-made setup for **Vercel (frontend) + one EC2 instance (API and both agents)**, with Nginx, HTTPS and systemd files: see [`deploy/README.md`](deploy/README.md). The general steps follow.
+The live demo runs on **Vercel** (web app), **Railway** (API, from `backend/Dockerfile`) and **LiveKit Cloud** (both agents), with Supabase and Stripe test mode. Step by step, including every environment variable: [`deploy/RAILWAY.md`](deploy/RAILWAY.md).
 
-Every service has a Dockerfile (`backend/`, `frontend/`, `voice-agent/`,
-`doctor-prescription/`), and `docker compose up --build` runs the frontend, API
-and both agents together. PostgreSQL, Auth and Storage stay on Supabase, and
-audio on LiveKit Cloud. Deploy each service
-to a host that supports its runtime, HTTPS, persistent secrets, and background
-processes. Keep the API and agent workers private from direct public access where
-possible; only the frontend, API HTTPS endpoint, and LiveKit media endpoints
-need to be reachable by users.
+Alternatives in [`deploy/README.md`](deploy/README.md): one EC2 server with a free DuckDNS name (Docker or systemd, Nginx, Let's Encrypt), or Vercel + EC2 with your own domain.
 
-### Deployment sequence
+Things to know:
 
-1. **Prepare Supabase.** Use a production project and database. Create the
-   private Storage bucket named by `SUPABASE_IMPORT_BUCKET`. Configure Auth site
-   URL and invite/password-reset redirect URLs for the production frontend.
-   Ensure database backups and point-in-time recovery meet your recovery needs.
-2. **Configure Stripe test or live mode.** Create monthly and yearly prices,
-   set the matching price IDs in the backend, and configure a webhook endpoint
-   at `https://<api-host>/api/v1/subscriptions/webhook`. Use the matching
-   webhook secret from that Stripe mode. Do not mix test and live credentials.
-3. **Deploy the backend.** Use Python 3.12 and install with `uv sync --frozen`.
-   Set the environment variables from `backend/.env.example` in the host's
-   secret manager. Set `ENVIRONMENT=production`, `FRONTEND_URL` and
-   `CORS_ORIGINS` to the exact HTTPS frontend origin, `DATABASE_URL` to the
-   production Supabase Postgres connection string, and configure Supabase,
-   Stripe, both LiveKit projects, and the shared `SCRIBE_INGEST_TOKEN`.
-   Run `uv run alembic upgrade head` as a release step, then start the API with
-   `uv run uvicorn app.main:app --host 0.0.0.0 --port $PORT` (adapt `$PORT` to
-   the host's required port variable). Terminate TLS at the hosting platform's
-   HTTPS proxy; do not use the local mkcert certificates in production.
-4. **Deploy the frontend.** Set `NEXT_PUBLIC_API_URL` to the public HTTPS API
-   origin before building. Run `npm ci`, `npm run build`, and `npm start` (or
-   use the hosting platform's Next.js runtime). Set the API CORS origin to the
-   frontend's exact production origin. Verify cookies are Secure and HttpOnly
-   in the production browser.
-5. **Deploy the patient voice agent.** In `voice-agent/.env.local` (or the
-   worker's secret manager), configure the patient LiveKit project and the
-   production CareFlow API URL. Deploy with the LiveKit CLI or run the worker
-   under a supervised process; do not use `lk agent dev` as a production
-   process.
-6. **Deploy the doctor scribe agent separately.** Configure its own
-   `SCRIBE_LIVEKIT_*` values, production `CAREFLOW_API_URL`, trusted CA setup if
-   needed, and the exact same `SCRIBE_INGEST_TOKEN` as the backend. Keep its
-   LiveKit project separate from the patient voice assistant project.
-7. **Provision the platform owner once.** Set a long random
-   `SUPER_ADMIN_BOOTSTRAP_KEY`, create the initial platform owner using the
-   bootstrap endpoint, then remove the bootstrap key from the running service.
-8. **Run release checks.** Verify `/docs` is not publicly exposed unless
-   intentionally protected, check the platform health page, confirm webhook
-   delivery, exercise signup/login/refresh/logout/MFA, invite acceptance,
-   patient CSV upload and batch import, booking/check-in/visit completion,
-   messaging WebSocket, scribe consent/transcript/drafts, and subscription
-   cancellation. Review logs and backups before enabling real clinics.
-
-### Required configuration
-
-Copy the example files as a reference, but store real values in the hosting
-provider's secret manager; never commit `.env`, `.env.local`, private keys, or
-service credentials. Required service configuration is split across:
-
-- `backend/.env.example`: Supabase database/Auth/Storage, production URLs,
-  Stripe keys and price IDs, patient LiveKit credentials, scribe LiveKit
-  credentials and `SCRIBE_INGEST_TOKEN`.
-- `frontend/.env.example`: `NEXT_PUBLIC_API_URL` pointing to the HTTPS API.
-- `voice-agent/.env.example`: patient-agent LiveKit and CareFlow API settings.
-- `doctor-prescription/.env.example`: scribe-agent LiveKit, CareFlow API,
-  model, and shared ingest-token settings.
-
-For each LiveKit worker, deploy to the intended LiveKit project and confirm its
-agent name/deployment matches the backend configuration. Monitor LiveKit
-inference usage and limits. If the web frontend and API use different
-registrable domains, review cookie `SameSite` and CORS behavior before launch;
-the browser must be able to send the HttpOnly session cookies to the API.
+- Run **one** API instance: rate limits, live connections and the no-show sweeper live in its memory.
+- Migrations run automatically when the API starts.
+- After a deploy: `/health` returns `{"status":"ok"}`; `/docs` returns 404 in production.
+- Never commit `.env` files; keep real values in each host's variables or secrets.
 
 ## What remains before a production launch
 
-- **Automated release coverage:** add and run tests for tenant isolation,
-  permissions, signup/session rotation/MFA, billing webhooks, migration
-  upgrades, imports, appointment idempotency, and scribe consent/draft flows;
-  then add CI to run them on every change.
-- **Release process:** Dockerfiles, a health check (`/health`) and automatic
-  migrations exist; add image publishing from CI and documented rollback.
-- **Shared rate limits:** current in-process rate limiting does not coordinate
-  across multiple API replicas; move it to Redis or another shared store before
-  horizontal scaling.
-- **Operations:** configure error monitoring, alerting, backup restore drills,
-  retention/deletion policy, and verify the host's encryption, access controls,
-  and data residency requirements for patient data.
-- **Clinical validation:** review AI-generated notes and medication suggestions
-  with clinicians, validate safety workflows and clinic-specific note templates,
-  and ensure no suggestion is treated as a prescription before clinician
-  signature.
-- **Billing scope:** claim submission is currently a demo/outbox workflow and
-  does not transmit claims to a clearinghouse. Define and implement actual
-  payment collection, receipts, payer integrations, and reconciliation if
-  those are launch requirements.
-- **Temporary testing path:** remove or gate the doctor's AI Scribe sidebar test
-  visit entry before general release; it creates an in-progress visit record
-  directly for testing.
-- **Security review:** conduct a production configuration review and
-  penetration test, rotate any credentials previously shared in chat or stored
-  in local development files, and confirm all production secrets exist only in
-  the secret manager.
+- **Wider test coverage:** add database-backed tests for billing webhooks, imports, appointment idempotency, messaging and the scribe flow.
+- **Shared state for scaling:** rate limits, live feeds and tickets are in process memory; move them to Redis before running more than one API instance.
+- **Operations:** error monitoring, alerting, backup restore drills, retention and deletion policy, and data-residency review for patient data.
+- **Clinical validation:** review AI notes and medication suggestions with clinicians, expand medication safety rules (interactions, dose ranges) and emergency keywords.
+- **Integrations:** claims are tracked in the app but not sent to a clearinghouse; FHIR lab and pharmacy connections, SMS and email reminders are not built.
+- **Security review:** a penetration test and a production configuration review; rotate any credentials ever stored in local files or shared.
 
-Do not put real patient data into the service until the deployment, security,
-privacy, backup, clinical, and regulatory requirements for the operating
-jurisdictions have been reviewed and approved by the responsible organization.
+Do not put real patient data into the service until the deployment, security, privacy, backup, clinical and regulatory requirements of the operating jurisdiction have been reviewed and approved.
 
 ## Author
 
